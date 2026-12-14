@@ -426,9 +426,10 @@ test("same-length records reordered in static file are rejected by content hash"
     }
 });
 
-test("KV data with mismatched lengths at indexed positions returns 500", async () => {
-    // KV 里的记录结构完整、但长度全错：索引位置上的长度对不上，
-    // 选中后的核对（分类、索引长度、请求范围）应拦截并返回 500。
+test("KV data with mismatched lengths at indexed positions self-heals (v5.1.1)", async () => {
+    // KV 里的记录结构完整、但长度全错：索引位置上的长度对不上。
+    // v5.1.1 起强制回源静态文件自愈，返回 200 并把 KV 修好，
+    // 不再像旧版那样只清实例缓存、持续返回 500。
     const kv = makeKv();
     const sentencesB = JSON.parse(readFileSync(new URL("../sentences/b.json", import.meta.url), "utf8"));
     const wrong = sentencesB.map((r) => ({ ...r, length: 999 }));
@@ -437,7 +438,9 @@ test("KV data with mismatched lengths at indexed positions returns 500", async (
     const fresh = (await import("../edge-functions/api.js?kv-length-mismatch")).default;
     try {
         const res = await fresh({ request: new Request("https://hitokoto.xzccs.top/api?c=b") });
-        assert.equal(res.status, 500);
+        assert.equal(res.status, 200);
+        assert.equal((await res.json()).type, "b");
+        assert.deepEqual(JSON.parse(kv.store.get(`sentences_b_${indexData.hashes.b}`)), sentencesB);
     } finally {
         delete globalThis.hitokoto_kv;
     }

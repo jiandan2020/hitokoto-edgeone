@@ -6,9 +6,18 @@
 // 探针只读，不写 KV：?probe=read 与默认相同（只读）；?probe=write 已移除，
 // 再传它也不会触发写入。?format=json 仍可加，但返回一直是 JSON。
 // 注意：本函数与 /api 不共享实例内缓存，查到的是跨实例共享的 KV 真实状态。
+// 探测结果在实例内缓存 30 秒：一次探测要读 15 次 KV（12 个分类的完整
+// 语料等），公开接口无缓存会被反复查询放大。缓存的是快照对象而非
+// Response，响应头照旧 no-store，timestamp 保留实际探测时间；并发
+// 查询合并成一轮探测。探测失败（静态索引不可用）不缓存，下次重试；
+// KV 未预热是正常状态，可以缓存。快照按 KV 绑定对象区分，绑定变化
+// 时不复用旧快照。
 const STATS_KV_KEY = "stats_data_cache";
 const DAILY_KV_KEY = "daily_stats_cache";
 const FETCH_TIMEOUT_MS = 10000;
+const SNAPSHOT_TTL_MS = 30000;
+let snapshotCache = null;
+let snapshotPending = null;
 
 // EdgeOne 运行时可能没有 AbortSignal.timeout（较新的静态方法），
 // 用 AbortController + setTimeout 兜底；两者都没有时返回 undefined（不设超时）。
@@ -72,7 +81,31 @@ export default async function onRequest(context) {
     const url = new URL(request.url);
     const cookie = (request.headers.get("cookie") || "").split(";").map(part => part.trim())
         .filter(part => /^(eo_token|eo_time)=/.test(part)).join("; ");
+    const kv = resolveKv(env);
 
+    if (snapshotCache && snapshotCache.kv === kv && snapshotCache.expires > Date.now()) {
+        return jsonResponse(snapshotCache.data);
+    }
+    if (snapshotPending && snapshotPending.kv === kv) {
+        return jsonResponse(await snapshotPending.promise);
+    }
+    const promise = probeStatus(url, cookie, kv);
+    snapshotPending = { kv, promise };
+    try {
+        const data = await promise;
+        // TTL 从探测完成时起算；探测失败不缓存，避免把故障状态钉住 30 秒。
+        if (data.error === null) {
+            snapshotCache = { kv, data, expires: Date.now() + SNAPSHOT_TTL_MS };
+        }
+        return jsonResponse(data);
+    } finally {
+        if (snapshotPending && snapshotPending.promise === promise) {
+            snapshotPending = null;
+        }
+    }
+}
+
+async function probeStatus(url, cookie, kv) {
     const [packageData, indexData] = await Promise.all([
         fetchJson(new URL("/package.json", url.origin).toString(), cookie),
         fetchJson(new URL("/sentence-index.json", url.origin).toString(), cookie),
@@ -81,7 +114,6 @@ export default async function onRequest(context) {
     const sentenceVersion = typeof indexData?.version === "string" ? indexData.version : null;
     const index = indexData?.index && typeof indexData.index === "object" ? indexData.index : null;
 
-    const kv = resolveKv(env);
     const result = {
         bound: kv !== null,
         indexCached: false,
@@ -126,5 +158,5 @@ export default async function onRequest(context) {
         error: index ? null : "句子索引不可用",
         kv: result,
     };
-    return jsonResponse(status);
+    return status;
 }

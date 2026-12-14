@@ -163,6 +163,33 @@ function cacheSentences(key, records) {
 function clearSentenceCache(asset) {
   sentenceCache.delete(asset.toString());
 }
+var recoveryPending = /* @__PURE__ */ new Map();
+async function loadSentencesFromStatic(asset, cookie, category) {
+  const key = asset.toString();
+  const pending = recoveryPending.get(key);
+  if (pending) {
+    return pending;
+  }
+  const task = fetchSentences(asset, cookie, category);
+  recoveryPending.set(key, task);
+  try {
+    return await task;
+  } finally {
+    if (recoveryPending.get(key) === task) {
+      recoveryPending.delete(key);
+    }
+  }
+}
+async function commitRecoveredSentences(asset, kv, category, records, waitUntil) {
+  cacheSentences(asset.toString(), records);
+  if (kv && category) {
+    if (waitUntil) {
+      waitUntil(kvPutJson(kv, sentencesKvKey(category), records));
+    } else {
+      await kvPutJson(kv, sentencesKvKey(category), records);
+    }
+  }
+}
 async function loadSentences(asset, cookie, kv, category, waitUntil) {
   const key = asset.toString();
   const cached = sentenceCache.get(key);
@@ -434,11 +461,24 @@ async function onRequest(context) {
       return createResponse(404, categoryKey ? "\u6CA1\u6709\u5728\u8BE5\u7C7B\u522B\u627E\u5230\u7B26\u5408\u957F\u5EA6\u6761\u4EF6\u7684\u4E00\u8A00" : "\u6CA1\u6709\u627E\u5230\u7B26\u5408\u957F\u5EA6\u6761\u4EF6\u7684\u4E00\u8A00");
     }
     const asset = new URL(`/sentences/${picked.key}.json?v=${encodeURIComponent(sentenceVersion)}`, url.origin);
+    const matchesPicked = (sentence) => Boolean(sentence) && sentence.type === picked.key && sentence.length === picked.length && sentence.length >= minLength && sentence.length <= maxLength;
     const records = await loadSentences(asset, cookie, kv, picked.key, waitUntil);
-    const randomSentence = records[picked.indexes[picked.selected]];
-    if (!randomSentence || randomSentence.type !== picked.key || randomSentence.length !== picked.length || randomSentence.length < minLength || randomSentence.length > maxLength) {
+    let randomSentence = records[picked.indexes[picked.selected]];
+    if (!matchesPicked(randomSentence)) {
       clearSentenceCache(asset);
-      throw new Error("\u53E5\u5B50\u5E93\u4E0E\u7D22\u5F15\u4E0D\u4E00\u81F4");
+      try {
+        const recovered = await loadSentencesFromStatic(asset, cookie, picked.key);
+        const candidate = recovered[picked.indexes[picked.selected]];
+        if (!matchesPicked(candidate)) {
+          throw new Error("\u53E5\u5B50\u5E93\u4E0E\u7D22\u5F15\u4E0D\u4E00\u81F4");
+        }
+        randomSentence = candidate;
+        await commitRecoveredSentences(asset, kv, picked.key, recovered, waitUntil);
+        log("warn", "sentence_recovery_success", { category: picked.key });
+      } catch (error) {
+        log("error", "sentence_recovery_failed", { category: picked.key, error });
+        throw new Error("\u53E5\u5B50\u5E93\u4E0E\u7D22\u5F15\u4E0D\u4E00\u81F4");
+      }
     }
     const response = {
       id: randomSentence.id,

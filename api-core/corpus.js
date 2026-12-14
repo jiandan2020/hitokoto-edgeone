@@ -21,6 +21,36 @@ export function clearSentenceCache(asset) {
     sentenceCache.delete(asset.toString());
 }
 
+// 强制回源：KV 语料结构完整但与索引对不上（错版）时的自愈路径。
+// 同时绕过 L1、KV 和普通加载的 sentencePending，直接读静态文件
+// （摘要与结构校验照旧）；同分类的并发回源合并成一次读取。
+// 这里只取数、不写缓存：必须等 handler 用原选中索引核对通过后，
+// 才由 commitRecoveredSentences 写 L1 并回填 KV，避免把仍有问题
+// 的数据写回缓存。
+const recoveryPending = new Map();
+export async function loadSentencesFromStatic(asset, cookie, category) {
+    const key = asset.toString();
+    const pending = recoveryPending.get(key);
+    if (pending) {return pending;}
+    const task = fetchSentences(asset, cookie, category);
+    recoveryPending.set(key, task);
+    try {
+        return await task;
+    } finally {
+        if (recoveryPending.get(key) === task) {recoveryPending.delete(key);}
+    }
+}
+
+// 回源语料核对通过后提交：写 L1，后台回填 KV 修好错版数据。
+// KV 回填失败只记日志（kvPutJson 内部处理），不影响正常响应。
+export async function commitRecoveredSentences(asset, kv, category, records, waitUntil) {
+    cacheSentences(asset.toString(), records);
+    if (kv && category) {
+        if (waitUntil) { waitUntil(kvPutJson(kv, sentencesKvKey(category), records)); }
+        else { await kvPutJson(kv, sentencesKvKey(category), records); }
+    }
+}
+
 export async function loadSentences(asset, cookie, kv, category, waitUntil) {
     const key = asset.toString();
     const cached = sentenceCache.get(key);

@@ -131,6 +131,8 @@ test("status fetches package.json and sentence-index.json in parallel, both with
 test("status still works when AbortSignal.timeout is missing (EdgeOne fallback)", async () => {
     const originalTimeout = AbortSignal.timeout;
     AbortSignal.timeout = undefined;
+    // 换一个新的 KV 对象绕开 30 秒快照缓存，确保真的走一轮探测。
+    globalThis.hitokoto_kv = makeKv();
     try {
         const res = await req("/status?format=json&probe=read");
         assert.equal(res.status, 200);
@@ -139,6 +141,7 @@ test("status still works when AbortSignal.timeout is missing (EdgeOne fallback)"
         assert.equal(data.sentenceVersion, indexData.version);
     } finally {
         AbortSignal.timeout = originalTimeout;
+        delete globalThis.hitokoto_kv;
     }
 });
 
@@ -225,4 +228,107 @@ test("POST is rejected with 405", async () => {
     const res = await req("/status?format=json", "POST");
     assert.equal(res.status, 405);
     assert.equal(res.headers.get("Allow"), "GET");
+});
+
+// v5.1.1：30 秒实例内快照缓存，避免公开 /status 反复放大 KV 读取。
+function makeCountingKv() {
+    const kv = makeKv();
+    kv.getCount = 0;
+    const originalGet = kv.get.bind(kv);
+    kv.get = async (key) => { kv.getCount += 1; return originalGet(key); };
+    return kv;
+}
+
+test("snapshot cache: repeat request within 30s does not re-read KV", async () => {
+    const kv = makeCountingKv();
+    populateKv(kv);
+    globalThis.hitokoto_kv = kv;
+    try {
+        const first = await req("/status?format=json&probe=read");
+        assert.equal(first.headers.get("Cache-Control"), "no-store");
+        const firstData = await first.json();
+        const readsAfterFirst = kv.getCount;
+        assert.ok(readsAfterFirst > 0);
+        const second = await req("/status?format=json&probe=read");
+        assert.equal(second.headers.get("Cache-Control"), "no-store");
+        const secondData = await second.json();
+        assert.equal(kv.getCount, readsAfterFirst, "cached snapshot must not touch KV again");
+        assert.equal(secondData.timestamp, firstData.timestamp, "timestamp keeps the probe time");
+        assert.equal(secondData.ok, true);
+        assert.equal(secondData.kv.categoriesCached, 12);
+    } finally {
+        delete globalThis.hitokoto_kv;
+    }
+});
+
+test("snapshot cache: concurrent requests merge into one probe", async () => {
+    const kv = makeCountingKv();
+    populateKv(kv);
+    const originalGet = kv.get.bind(kv);
+    kv.get = async (key) => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return originalGet(key);
+    };
+    globalThis.hitokoto_kv = kv;
+    try {
+        const responses = await Promise.all([
+            req("/status?format=json&probe=read"),
+            req("/status?format=json&probe=read"),
+            req("/status?format=json&probe=read"),
+        ]);
+        const timestamps = [];
+        for (const res of responses) {
+            assert.equal(res.status, 200);
+            timestamps.push((await res.json()).timestamp);
+        }
+        assert.ok(timestamps.every((ts) => ts === timestamps[0]));
+        // 一轮探测的 KV 读取次数：索引 1 + 分类 12 + 统计 2。
+        assert.equal(kv.getCount, 15, "concurrent requests must share one probe round");
+    } finally {
+        delete globalThis.hitokoto_kv;
+    }
+});
+
+test("snapshot cache: expires after 30s and re-probes", async () => {
+    const kv = makeCountingKv();
+    populateKv(kv);
+    globalThis.hitokoto_kv = kv;
+    const originalNow = Date.now;
+    try {
+        const first = await (await req("/status?format=json&probe=read")).json();
+        const readsAfterFirst = kv.getCount;
+        Date.now = () => originalNow() + 31000;
+        const second = await (await req("/status?format=json&probe=read")).json();
+        assert.ok(kv.getCount > readsAfterFirst, "expired snapshot must re-probe");
+        assert.ok(second.timestamp > first.timestamp);
+    } finally {
+        Date.now = originalNow;
+        delete globalThis.hitokoto_kv;
+    }
+});
+
+test("snapshot cache: failed probe is not cached and pending is cleared", async () => {
+    const kv = makeCountingKv();
+    populateKv(kv);
+    globalThis.hitokoto_kv = kv;
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+        if (new URL(input).pathname === "/sentence-index.json") {
+            return new Response("not found", { status: 404 });
+        }
+        return prevFetch(input, init);
+    };
+    try {
+        const failed = await (await req("/status?format=json&probe=read")).json();
+        assert.equal(failed.error, "句子索引不可用");
+        assert.equal(failed.ok, false);
+        // 静态文件恢复后立即重试应重新探测，而不是吃到缓存的失败结果。
+        globalThis.fetch = prevFetch;
+        const recovered = await (await req("/status?format=json&probe=read")).json();
+        assert.equal(recovered.error, null);
+        assert.equal(recovered.ok, true);
+    } finally {
+        globalThis.fetch = prevFetch;
+        delete globalThis.hitokoto_kv;
+    }
 });

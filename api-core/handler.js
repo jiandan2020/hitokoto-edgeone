@@ -2,7 +2,7 @@
 // 本模块引用构建时注入的全局量 sentenceVersion（见 build.js 前缀的常量声明），
 // 运行时由打包产物提供。
 import { responseHeaders } from "./constants.js";
-import { clearSentenceCache, loadIndex, loadSentences } from "./corpus.js";
+import { clearSentenceCache, commitRecoveredSentences, loadIndex, loadSentences, loadSentencesFromStatic } from "./corpus.js";
 import { resolveKv } from "./kv.js";
 import { log } from "./log.js";
 import { CALLBACK_PATTERN, SELECTOR_PATTERN, parsePositiveInt } from "./parse.js";
@@ -91,13 +91,35 @@ export default async function onRequest(context) {
                 ? "没有在该类别找到符合长度条件的一言" : "没有找到符合长度条件的一言");
         }
         const asset = new URL(`/sentences/${picked.key}.json?v=${encodeURIComponent(sentenceVersion)}`, url.origin);
+        const matchesPicked = (sentence) => Boolean(sentence)
+            && sentence.type === picked.key
+            && sentence.length === picked.length
+            && sentence.length >= minLength
+            && sentence.length <= maxLength;
         const records = await loadSentences(asset, cookie, kv, picked.key, waitUntil);
-        const randomSentence = records[picked.indexes[picked.selected]];
-        // 选中后再核对：分类、索引长度、请求范围三者都对不上就当数据错版，
-        // 清掉实例缓存并走 500，不把错版句子返回给调用方。
-        if (!randomSentence || randomSentence.type !== picked.key || randomSentence.length !== picked.length || randomSentence.length < minLength || randomSentence.length > maxLength) {
+        let randomSentence = records[picked.indexes[picked.selected]];
+        // 选中后再核对：分类、索引长度、请求范围三者对不上就当数据错版。
+        // 错版可能来自 KV（结构完整但内容与索引不一致），只清 L1 的话
+        // 下次请求还会从 KV 读到同一份坏数据、持续 500。所以强制回源
+        // 静态文件自愈一次：绕过 L1 与 KV，保留原选中索引不重新抽取，
+        // 核对通过后才写 L1 并回填 KV；回源仍对不上才走原有 500。
+        // 注意静态文件的摘要校验在 Web Crypto 不可用时会退回结构校验，
+        // 所以这里的二次核对不能省。
+        if (!matchesPicked(randomSentence)) {
             clearSentenceCache(asset);
-            throw new Error("句子库与索引不一致");
+            try {
+                const recovered = await loadSentencesFromStatic(asset, cookie, picked.key);
+                const candidate = recovered[picked.indexes[picked.selected]];
+                if (!matchesPicked(candidate)) {
+                    throw new Error("句子库与索引不一致");
+                }
+                randomSentence = candidate;
+                await commitRecoveredSentences(asset, kv, picked.key, recovered, waitUntil);
+                log("warn", "sentence_recovery_success", { category: picked.key });
+            } catch (error) {
+                log("error", "sentence_recovery_failed", { category: picked.key, error });
+                throw new Error("句子库与索引不一致");
+            }
         }
 
         // 构造响应数据
