@@ -4,7 +4,7 @@
             <div class="container">
                 <p class="eyebrow">HITOKOTO · 接口文档</p>
                 <h1>接口文档</h1>
-                <p class="intro">一言指一句话，可以是动漫台词或网络小段子。本接口随机返回一句语录，支持按分类和长度筛选，以及 JSON、纯文本、JS 脚本三种返回格式。</p>
+                <p class="intro">一言 API 提供中文随机语录服务，支持按分类与长度区间筛选，并提供 JSON、纯文本与 JavaScript 三种输出格式。本文档定义接口的请求方式、参数、响应结构与错误处理。</p>
                 <a class="btn btn-primary" href="/api" target="_blank" rel="noopener">试试接口 ↗</a>
             </div>
         </header>
@@ -24,12 +24,12 @@
             <div class="docs-body">
                 <section id="sec-1">
                     <h2>1. 概述</h2>
-                    <p>一言（Hitokoto）指一句语录，内容可为动漫台词、网络段子等。本接口用于随机返回一句语录，支持按分类和长度筛选，并提供 JSON、纯文本、JavaScript 脚本三种返回格式。</p>
-                    <p>本服务提供单一随机语录接口。语录数据来自 <a href="https://github.com/hitokoto-osc/sentences-bundle" target="_blank" rel="noopener noreferrer"><code>sentences-bundle</code></a>，当前共收录 11,280 条，分为 12 个分类。接口部署于腾讯云 EdgeOne Makers，域名为 <code>hitokoto.xzccs.top</code>。</p>
+                    <p>一言（Hitokoto）为单句语录，内容涵盖动画台词、文学作品、诗词、影视对白等类别。本接口每次请求随机返回一条语录，支持按分类与长度区间筛选，并提供 JSON、纯文本与 JavaScript 脚本三种输出格式。</p>
+                    <p>语录数据来源于 <a href="https://github.com/hitokoto-osc/sentences-bundle" target="_blank" rel="noopener noreferrer"><code>sentences-bundle</code></a>，共分为 12 个分类，并随上游定期同步。服务采用双平台部署，中国大陆请求由腾讯云 EdgeOne 响应，境外请求由 Cloudflare Pages 响应；各入口的接口路径与参数完全一致。</p>
                 </section>
                 <section id="sec-2">
                     <h2>2. 请求地址</h2>
-                    <CodeExample code="GET https://hitokoto.xzccs.top/api" :show-copy="true" />
+                    <CodeExample :code="`GET ${origin}/api`" :show-copy="true" />
                     <p>接口仅接受 <code>GET</code> 与 <code>OPTIONS</code> 请求，其他请求方法返回 <code>405</code>。浏览器预检请求 <code>OPTIONS /api</code> 返回 <code>200</code>。</p>
                 </section>
                 <section id="sec-3">
@@ -84,7 +84,7 @@
                     <p>响应头：</p>
                     <CodeExample code="Content-Type: application/javascript; charset=UTF-8" />
                     <p>页面使用示例：</p>
-                    <CodeExample code="<p id=&quot;hitokoto&quot;></p>&#10;<script src=&quot;https://hitokoto.xzccs.top/api?encode=js&amp;select=%23hitokoto&quot;></script>" />
+                    <CodeExample :code="jsExample" />
                 </section>
                 <section id="sec-6">
                     <h2>6. 回调</h2>
@@ -154,7 +154,7 @@
                 <section id="sec-10">
                     <h2>10. 注意事项</h2>
                     <ol>
-                        <li>站点流量较大时，建议在程序中使用缓存减轻请求压力，或自行部署接口（项目源码见 <a href="https://github.com/jiandan2020/hitokoto-edgeone" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>）。</li>
+                        <li>调用量较大时，建议在客户端实施缓存以降低请求压力，或自行部署本服务（源码见 <a href="https://github.com/jiandan2020/hitokoto-edgeone" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>）。</li>
                     </ol>
                 </section>
                 <section id="playground">
@@ -222,7 +222,8 @@ const fieldRows = [
 const statusRows = [
     { code: "200", description: "请求成功；<code>OPTIONS</code> 预检也返回 <code>200</code>。" },
     { code: "400", description: "长度参数解析后不是正整数，或最大长度小于最小长度，或 <code>mode</code> 不是 <code>weighted</code>、<code>category</code>、<code>balanced</code> 之一，或 <code>callback</code> 不是合法函数名，或 <code>select</code> 不是合法选择器。" },
-    { code: "404", description: "没有符合筛选条件的语录。" },
+    { code: "403", description: "请求域名不在部署白名单内。" },
+    { code: "404", description: "分类代码未知，或没有符合筛选条件的语录。" },
     { code: "405", description: "仅支持 <code>GET</code> 与 <code>OPTIONS</code> 请求。" },
     { code: "500", description: "服务处理请求时发生异常。" },
 ];
@@ -254,6 +255,9 @@ const exampleAnime = `{
   "length": 13,
   "timestamp": 1794876482819
 }`;
+
+const origin = typeof window !== "undefined" ? window.location.origin : "https://<your-domain>";
+const jsExample = `<p id="hitokoto"></p>\n<script src="${origin}/api?encode=js&select=%23hitokoto"><\/script>`;
 
 const activeSection = ref("");
 const tocOpen = ref(true);

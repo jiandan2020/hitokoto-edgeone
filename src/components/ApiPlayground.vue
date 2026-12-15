@@ -82,7 +82,7 @@ import { CATEGORIES } from "../constants/index.js";
 import { copyText } from "../utils/copy.js";
 
 const categories = CATEGORIES;
-const origin = typeof window !== "undefined" ? window.location.origin : "https://hitokoto.xzccs.top";
+const origin = typeof window !== "undefined" ? window.location.origin : "https://<your-domain>";
 
 const presets = [
     { key: "random", label: "随机一言", params: {} },

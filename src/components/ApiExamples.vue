@@ -37,7 +37,7 @@
 import { ref } from "vue";
 import { copyText } from "../utils/copy.js";
 
-const origin = typeof window !== "undefined" ? window.location.origin : "https://hitokoto.xzccs.top";
+const origin = typeof window !== "undefined" ? window.location.origin : "https://<your-domain>";
 
 const cards = [
     {

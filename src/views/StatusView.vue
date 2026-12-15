@@ -4,7 +4,7 @@
             <header class="stats-header">
                 <p class="eyebrow">HITOKOTO · STATUS</p>
                 <h1>运行状况</h1>
-                <p class="intro">hitokoto.xzccs.top · 一言运行状态</p>
+                <p class="intro">一言 API 运行状态</p>
             </header>
 
             <section class="card hero" aria-label="运行状态总览">
