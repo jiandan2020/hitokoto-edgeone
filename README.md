@@ -13,7 +13,7 @@
 - 支持 JSON、纯文本、JavaScript 脚本及回调输出。
 - 支持跨域调用，随机语录响应使用 `Cache-Control: no-store`。
 - 提供在线调试、语录复制与分享、深浅色主题和移动端布局。
-- 提供 API 可用性、KV 缓存状态与可选的访问统计展示。
+- 提供 API 可用性与 KV 缓存状态展示。
 
 ## 快速调用
 
@@ -105,40 +105,12 @@ curl "https://hitokoto.xzccs.top/api?encode=text"
 | --- | --- |
 | `/` | 随机语录演示 |
 | `/docs` | 接口文档与在线调试 |
-| `/stats` | API 可用性、缓存状态与访问统计 |
+| `/stats` | API 可用性与缓存状态 |
 | `/api` | 随机语录接口 |
 | `/status` | 只读 JSON 状态探针 |
-| `/stats-data` | 最近 24 个完整小时的访问统计 |
-| `/stats-daily` | 每日请求汇总 |
 | `/LICENSE` | 项目许可证正文 |
 
 前端使用 SPA 路由。未知页面路径由前端显示“页面不存在”，静态回退响应的 HTTP 状态为 200。
-
-## 配置访问统计
-
-访问统计使用腾讯云 API 凭证。基础语录接口可以独立运行，统计功能按需配置。
-
-| 配置位置 | 变量 | 用途 |
-| --- | --- | --- |
-| EdgeOne Makers 与 Cloudflare Pages 环境变量 | `TENCENT_SECRET_ID`、`TENCENT_SECRET_KEY`、`CF_ACCOUNT_ID`、`CF_API_TOKEN`（只读 Analytics） | 查询最近 24 个完整小时的接口请求统计（国内 + 境外合并） |
-| GitHub Actions Repository secrets | `TENCENT_SECRET_ID`、`TENCENT_SECRET_KEY`、`CF_ACCOUNT_ID`、`CF_API_TOKEN` | 采集每日接口请求数（国内 + 境外合并） |
-
-两处凭证分别配置。Makers 环境变量变更后重新部署。凭证需具备目标站点的 `teo:DescribeTimingL7AnalysisData` 查询权限。
-
-**自行部署统计功能时，需要同步调整项目内的站点配置。** 当前统计目标为 `hitokoto.xzccs.top`，采集起始日期为 `2026-11-15`。请统一以下位置的站点、域名、数据仓库地址和日期。
-
-| 位置 | 需要核对的配置 |
-| --- | --- |
-| `edge-functions/stats-data.js` | 站点 ID、域名 |
-| `collect-stats.js` | 站点 ID、域名、采集起始日期 |
-| `edge-functions/stats-daily.js` | 数据地址、域名与日期校验 |
-| `src/composables/useStats.js`、`src/views/StatsView.vue` | 域名、起始日期与展示文字 |
-| `edge-functions/status.js` | 每日统计缓存的域名校验 |
-| `daily-stats.json`、`stats-data` 分支、相关工作流 | 数据清单、分支和仓库地址 |
-
-每日采集工作流在北京时间 02:17 执行，也支持手动运行。首次启用前，创建 `stats-data` 分支并放入与配置一致的 `daily-stats.json`，允许工作流写入该分支。采集结果经 jsDelivr 提供给 `/stats-daily`，可能存在缓存与传播延迟。
-
-统计按北京时间展示。每日累计从配置的起始日计算，缺失日期单独标记。实时统计覆盖整个目标域名，并单独展示 `/api` 请求数。统计接口公开提供汇总数据。
 
 ## 本地开发与维护
 
@@ -178,7 +150,7 @@ npm run dev
 | `sentence-index.json` | 语料索引、版本与分类摘要 |
 | `scripts/` | 静态文件复制与预热脚本 |
 | `test/` | 后端测试 |
-| `.github/workflows/` | CI、语料同步与统计采集 |
+| `.github/workflows/` | CI 与语料同步 |
 
 ## 版本与更新记录
 

@@ -2,7 +2,7 @@
 // 可视化的运行状况见 /stats。公开接口，不含密钥。
 // 检查 KV 到底生没生效，而不是只看请求成不成功：
 //   1. KV 是否绑定（变量名 hitokoto_kv）；
-//   2. 索引和 12 个分类是否已在 KV 里（按语料版本分键核对），以及统计缓存是否在 KV 里。
+//   2. 索引和 12 个分类是否已在 KV 里（按语料版本分键核对）。
 // 探针只读，不写 KV：?probe=read 与默认相同（只读）；?probe=write 已移除，
 // 再传它也不会触发写入。?format=json 仍可加，但返回一直是 JSON。
 // 注意：本函数与 /api 不共享实例内缓存，查到的是跨实例共享的 KV 真实状态。
@@ -17,8 +17,6 @@
 // 查询合并成一轮探测。探测失败（静态索引不可用）不缓存，下次重试；
 // KV 未预热是正常状态，可以缓存。快照按 KV 绑定对象区分，绑定变化
 // 时不复用旧快照。
-const STATS_KV_KEY = "stats_data_cache";
-const DAILY_KV_KEY = "daily_stats_cache";
 const FETCH_TIMEOUT_MS = 10000;
 const SNAPSHOT_TTL_MS = 30000;
 let snapshotCache = null;
@@ -125,8 +123,6 @@ async function probeStatus(url, cookie, kv) {
         categoriesCached: 0,
         categoriesTotal: 0,
         sentencesCached: 0,
-        statsCached: false,
-        dailyStatsCached: false,
     };
 
     if (kv) {
@@ -152,11 +148,6 @@ async function probeStatus(url, cookie, kv) {
             result.categoriesCached = checks.filter(count => count > 0).length;
             result.sentencesCached = checks.reduce((sum, count) => sum + count, 0);
         }
-        const stats = await kvGetJson(kv, STATS_KV_KEY);
-        result.statsCached = stats !== null && stats.data !== undefined && Number.isFinite(stats.expires) && stats.expires > Date.now();
-        const daily = await kvGetJson(kv, DAILY_KV_KEY);
-        result.dailyStatsCached = daily !== null && daily.data !== undefined && daily.data.domain === "hitokoto.xzccs.top"
-            && daily.data.days !== undefined && typeof daily.data.days === "object" && Number.isFinite(daily.expires) && daily.expires > Date.now();
     }
 
     // 索引自 4.9.5 起嵌在 api.js 里，不再写入 KV，ok 不再要求索引在 KV 中。

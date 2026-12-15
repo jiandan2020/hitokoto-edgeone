@@ -14,7 +14,7 @@ describe("router", () => {
         expect(resolved.matched.length).toBe(1);
     });
 
-    it("解析 /stats 为统计页", async () => {
+    it("解析 /stats 为运行状况页", async () => {
         const resolved = router.resolve("/stats");
         expect(resolved.name).toBe("stats");
         expect(resolved.matched.length).toBe(1);

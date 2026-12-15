@@ -40,8 +40,6 @@ function populateKv(kv) {
         kv.store.set(`sentences_${category}_${indexData.hashes[category]}`, JSON.stringify(records));
         kv.store.set(`sentences_${category}_${indexData.hashes[category]}_count`, JSON.stringify({ count: records.length }));
     }
-    kv.store.set("stats_data_cache", JSON.stringify({ data: { requests: 1 }, expires: Date.now() + 600000 }));
-    kv.store.set("daily_stats_cache", JSON.stringify({ data: { domain: "hitokoto.xzccs.top", startDate: "2026-11-15", days: { "2026-11-15": 10 } }, expires: Date.now() + 3600000 }));
 }
 
 test("KV unbound reports not bound and ok false", async () => {
@@ -84,8 +82,6 @@ test("probe=write no longer writes to KV: read-only, nothing cached yet", async 
         assert.equal(data.kv.bound, true);
         assert.equal(data.kv.indexCached, false);
         assert.equal(data.kv.categoriesCached, 0);
-        assert.equal(data.kv.statsCached, false);
-        assert.equal(data.kv.dailyStatsCached, false);
         assert.equal(data.ok, false);
         assert.equal("writeRead" in data.kv, false);
         assert.equal(kv.store.has("status_probe"), false);
@@ -158,8 +154,6 @@ test(`KV bound and populated: ok true, 12 categories, ${sentenceCount} sentences
         assert.equal(data.kv.categoriesCached, 12);
         assert.equal(data.kv.categoriesTotal, 12);
         assert.equal(data.kv.sentencesCached, sentenceCount);
-        assert.equal(data.kv.statsCached, true);
-        assert.equal(data.kv.dailyStatsCached, true);
     } finally {
         delete globalThis.hitokoto_kv;
     }
@@ -283,8 +277,8 @@ test("snapshot cache: concurrent requests merge into one probe", async () => {
             timestamps.push((await res.json()).timestamp);
         }
         assert.ok(timestamps.every((ts) => ts === timestamps[0]));
-        // 一轮探测的 KV 读取次数：索引 1 + 分类 12 + 统计 2。
-        assert.equal(kv.getCount, 15, "concurrent requests must share one probe round");
+        // 一轮探测的 KV 读取次数。索引 1 + 分类计数键 12。
+        assert.equal(kv.getCount, 13, "concurrent requests must share one probe round");
     } finally {
         delete globalThis.hitokoto_kv;
     }
