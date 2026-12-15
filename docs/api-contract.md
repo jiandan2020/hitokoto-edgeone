@@ -1,6 +1,6 @@
 # 一言 API 接口契约
 
-本文档定义一言 API 的公开接口行为，适用于主域名入口（中国大陆由 EdgeOne 响应、境外由 Cloudflare Pages 响应，同一域名直接提供服务）及 `cn.`、`global.` 两条专线入口。三个入口共用同一接口契约；两端的部署版本与缓存状态相互独立，应分别核查。本文档以仓库 `main` 分支 6.0.0 版本为准，不保证所有节点均已上线该版本。在线调试页面使用当前站点的同源接口。
+本文档定义一言 API 的公开接口行为，适用于主入口 [hitokoto.xzccs.top](https://hitokoto.xzccs.top/)（中国大陆由 EdgeOne 响应、境外由 Cloudflare Pages 响应，同一域名直接提供服务）、国内专线 [cn.hitokoto.xzccs.top](https://cn.hitokoto.xzccs.top/) 与海外专线 [global.hitokoto.xzccs.top](https://global.hitokoto.xzccs.top/)。三个入口共用同一接口契约；两端的部署版本与缓存状态相互独立，应分别核查。本文档以仓库 `main` 分支 6.0.0 版本为准，不保证所有节点均已上线该版本。在线调试页面使用当前站点的同源接口。
 
 ## 随机语录接口
 
@@ -11,9 +11,9 @@ GET /api
 ```
 
 ```bash
-curl 'https://<your-domain>/api'
-curl 'https://cn.<your-domain>/api?c=i&encode=text'
-curl 'https://global.<your-domain>/api?mode=category&min_length=10&max_length=20'
+curl 'https://hitokoto.xzccs.top/api'
+curl 'https://cn.hitokoto.xzccs.top/api?c=i&encode=text'
+curl 'https://global.hitokoto.xzccs.top/api?mode=category&min_length=10&max_length=20'
 ```
 
 `GET` 成功时返回 HTTP 200；`OPTIONS` 预检请求返回 HTTP 200 且无响应体；其他方法返回 HTTP 405，并携带 `Allow: GET, OPTIONS`。
@@ -90,7 +90,7 @@ JSON 成功响应包含且仅包含以下七个字段：
 
 生产环境下 HTTP 500 响应不披露内部错误详情；仅当调试环境变量 `DEV_ENV=true` 时返回原始错误消息。除无响应体的预检请求外，随机语录的成功与错误响应均携带 `Cache-Control: no-store`。接口同时返回 `Access-Control-Allow-Origin: *`、`Access-Control-Allow-Methods: GET, OPTIONS`、`Access-Control-Allow-Headers: Content-Type`、`Access-Control-Max-Age: 86400`、`X-Content-Type-Options: nosniff` 与 `X-Source-Code`；跨域调用不应携带凭据。
 
-域名校验适用于 HTTP 与 HTTPS 请求，接受主域名、两条专线子域名及 `*.edgeone.cool`；Cloudflare 默认的 `*.pages.dev` 不在白名单内。自建部署时须在 `api-core/handler.js` 中配置实际部署域名。
+域名校验适用于 HTTP 与 HTTPS 请求，接受 `hitokoto.xzccs.top`、`cn.hitokoto.xzccs.top`、`global.hitokoto.xzccs.top` 及 `*.edgeone.cool`；Cloudflare 默认的 `*.pages.dev` 不在白名单内。自建部署时须在 `api-core/handler.js` 中配置实际部署域名。
 
 ## 运行状态接口
 
@@ -103,8 +103,8 @@ GET /status
 该接口为同站只读 JSON 探针，与 `/stats` 运行状况页面相互独立，且不写入 KV。`?format=json&probe=read` 参数仍可使用；省略参数时行为相同，`probe=write` 亦不会触发任何写入。其他方法返回 HTTP 405（携带 `Allow: GET`，正文为 `Method Not Allowed`），不采用 `/api` 的错误格式，亦不承诺相同的 CORS 响应头。
 
 ```bash
-curl 'https://cn.<your-domain>/status'
-curl 'https://global.<your-domain>/status'
+curl 'https://cn.hitokoto.xzccs.top/status'
+curl 'https://global.hitokoto.xzccs.top/status'
 ```
 
 ### 响应字段
