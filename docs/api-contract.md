@@ -1,167 +1,130 @@
-# API 契约（v5.0.4 冻结版）
+# 一言 API 接口契约
 
-本文档锁定 `/api` 的公开行为。任何改动都必须先更新本文档与
-`test/api-contract.test.mjs`、`test/api.test.mjs`，再改代码。
-契约只承诺行为，不承诺实现方式（缓存层、生成方式可变）。
+本文档定义一言 API 的公开接口行为，适用于主域名入口（中国大陆由 EdgeOne 响应、境外由 Cloudflare Pages 响应，同一域名直接提供服务）及 `cn.`、`global.` 两条专线入口。三个入口共用同一接口契约；两端的部署版本与缓存状态相互独立，应分别核查。本文档以仓库 `main` 分支 6.0.0 版本为准，不保证所有节点均已上线该版本。在线调试页面使用当前站点的同源接口。
 
-- 冻结版本：API **5.0.4**（package.json `version`）
-- 冻结日期：2026-11-20
-- 语料：11,278 句，12 个分类，句子库版本 1.0.1383（以线上 `/status` 为准）
-- 适用范围：`GET /api` 及其参数、响应、错误、响应头；不含 `/status`、
-  前端页面（另见 README 与 `/docs`）。
+## 随机语录接口
 
-## 1. 端点与方法
+### 请求
 
-| 方法 | 路径 | 行为 |
+```http
+GET /api
+```
+
+```bash
+curl 'https://<your-domain>/api'
+curl 'https://cn.<your-domain>/api?c=i&encode=text'
+curl 'https://global.<your-domain>/api?mode=category&min_length=10&max_length=20'
+```
+
+`GET` 成功时返回 HTTP 200；`OPTIONS` 预检请求返回 HTTP 200 且无响应体；其他方法返回 HTTP 405，并携带 `Allow: GET, OPTIONS`。
+
+### 查询参数
+
+全部参数均为可选。参数重复出现时仅取第一个值，未知参数予以忽略。分类代码、模式与编码取值均区分大小写。
+
+| 参数 | 取值与默认行为 |
+| --- | --- |
+| `c` | 分类代码，单个字符 `a`–`l`。省略或为空时不限分类；非空未知代码返回 HTTP 404。 |
+| `mode` | 抽取模式，取值 `weighted`、`category`、`balanced`；省略或为空时默认为 `weighted`；其他取值返回 HTTP 400。 |
+| `encode` | 输出格式，取值 `json`（默认）、`text`、`js`。未知非空取值仍返回普通 JSON，即使同时提供了合法 `callback` 亦不进行回调包裹。 |
+| `min_length` | 最小长度，包含边界；省略时不设下限。 |
+| `max_length` | 最大长度，包含边界；省略时不设上限。小于 `min_length` 时返回 HTTP 400。 |
+| `select` | 仅在 `encode=js` 时生效并参与校验，支持单个 `#id`、`.class` 或标签名选择器，如 `select=%23quote`。省略或为空时默认为 `.hitokoto`；非空非法值返回 HTTP 400。 |
+| `callback` | JavaScript 标识符或点分属性路径，如 `show`、`App.show`。省略或为空时不进行回调包裹；非空非法值返回 HTTP 400。 |
+
+长度筛选以语料记录的 `length` 字段为准，不按客户端规则重新计数。长度参数必须为大于 0 的 JavaScript 安全整数且全部由数字构成；空值、含空格、`0`、负数、小数、十六进制及含非数字字符的取值均视为不合法。
+
+分类代码定义如下：
+
+| 代码 | 分类 | 代码 | 分类 | 代码 | 分类 |
+| --- | --- | --- | --- | --- | --- |
+| `a` | 动画 | `e` | 原创 | `i` | 诗词 |
+| `b` | 漫画 | `f` | 网络 | `j` | 网易云 |
+| `c` | 游戏 | `g` | 其他 | `k` | 哲学 |
+| `d` | 文学 | `h` | 影视 | `l` | 抖机灵 |
+
+`weighted` 模式在全部候选语录中等概率抽取，候选数量较多的分类被抽中的概率相应更高。`category` 与 `balanced` 为同一模式：先在有候选的分类中等概率选择分类，再在该分类内等概率抽取。指定单一分类时，两种模式的抽取概率相同。无符合条件的候选语录时返回 HTTP 404。
+
+### 成功响应
+
+| 请求形式 | Content-Type（均为 UTF-8） | 响应内容 |
 | --- | --- | --- |
-| `GET` | `/api` | 返回一条随机语录 |
-| `OPTIONS` | `/api` | CORS 预检，200，空 body |
-| 其他 | `/api` | **405**，错误体见第 5 节，响应带 `Allow: GET, OPTIONS` |
+| 默认或 `encode=json` | `application/json` | 单条语录对象 |
+| `encode=text` | `text/plain` | 语录正文 |
+| `encode=js` | `application/javascript` | 立即执行脚本，将正文写入 `select` 匹配的第一个元素的 `innerText`；无匹配元素时不写入 |
+| 已识别编码配合合法 `callback` | `application/javascript` | 以字符串为参数调用指定函数 |
 
-## 2. 请求参数
-
-参数只取**首次出现**的值（重复参数以后出现的为准，取第一个）。
-未传参数时按默认值处理；不传 `max_length` 表示不限制最大长度。
-
-| 参数 | 取值 | 默认 | 非法时 |
-| --- | --- | --- | --- |
-| `c` | 单个分类，`a` 至 `l` | 不限分类 | 未知分类返回 **404**（不是 400） |
-| `mode` | `weighted`、`category`、`balanced` | `weighted` | 其他值 **400** |
-| `encode` | `json`、`text`、`js` | `json` | 其他值按默认 JSON 处理（不报错） |
-| `min_length` | 严格正整数（纯数字字符串） | `0`（不限） | `12abc`、`0`、`1.5` 等 **400** |
-| `max_length` | 严格正整数（纯数字字符串） | 不限 | 同上；小于 `min_length` 时 **400** |
-| `select` | 简单选择器：`#id`、`.class` 或标签名，仅 `encode=js` 时校验 | `.hitokoto` | 非法选择器 **400** |
-| `callback` | 合法 JS 标识符路径，如 `show`、`App.onHitokoto` | 无 | 非法 **400** |
-
-分类代码 `a` 至 `l` 依次对应动画、漫画、游戏、文学、原创、网络、其他、
-影视、诗词、网易云、哲学、抖机灵。
-
-长度按语料记录的 `length` 字段筛选，上下限**均包含边界**。
-`min_length` / `max_length` 是"严格正整数"：只接受纯数字字符串，
-`12abc`、`0x10`、`1.5`、带空格的一律无效。
-
-## 3. 抽取语义（不得以重构为名修改）
-
-- `mode=weighted`（默认）：在**全部符合条件的句子中等概率**抽一条，
-  大分类被抽中的概率按其句子数加权。
-- `mode=category`（别名 `balanced`）：先在**符合条件的分类中等概率**
-  抽一个分类，再在该分类内等概率抽一句；小分类与大分类机会均等。
-  `balanced` 与 `category` 是同一行为，不是两种算法。
-- 只指定一个分类时，两种模式结果相同。
-- 长度筛选先按长度桶汇总候选，再抽取；没有符合条件的句子时返回 **404**。
-- 选中后核对分类、索引长度与请求范围三者，任一不符视为数据错版，
-  清掉实例缓存并返回 **500**，绝不返回错版句子。
-
-## 4. 响应格式
-
-### 4.1 JSON（默认，`encode=json` 或不传）
-
-`Content-Type: application/json; charset=UTF-8`，HTTP 200，恰好 7 个字段：
+JSON 成功响应包含且仅包含以下七个字段：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `id` | number | 语录唯一标识（全局唯一） |
-| `hitokoto` | string | 语录内容，非空 |
-| `type` | string | 分类代码 `a`–`l` |
-| `from` | string | 来源 |
-| `from_who` | string \| null | 作者，可为 `null` |
-| `length` | number | `hitokoto` 的字符数（与内容一致） |
+| `id` | number | 语录在语料中的唯一标识 |
+| `hitokoto` | string | 语录正文 |
+| `type` | string | 分类代码 |
+| `from` | string | 来源作品或出处 |
+| `from_who` | string 或 null | 作者或说话者，未知时为 `null` |
+| `length` | number | 语料记录的正文长度 |
 | `timestamp` | number | 响应生成时的 Unix 毫秒时间戳 |
 
-### 4.2 纯文本（`encode=text`）
+```json
+{"id":1,"hitokoto":"学而时习之","type":"d","from":"论语","from_who":null,"length":6,"timestamp":1797300000000}
+```
 
-`Content-Type: text/plain; charset=UTF-8`，body 就是语录正文。
+回调参数为兼容旧版调用方而保留，语义如下：默认 JSON 或 `encode=json` 时传入的是 JSON 字符串而非对象，调用方需自行 `JSON.parse()`；`encode=text` 时传入语录正文；`encode=js` 时传入脚本字符串，该脚本不会预先执行。新接入的网页应用应优先使用普通 JSON 响应。
 
-### 4.3 JavaScript（`encode=js`）
+### 错误响应、响应头与域名校验
 
-`Content-Type: application/javascript; charset=UTF-8`，body 是立即执行的
-脚本：把语录写入 `select` 指定的元素（默认 `.hitokoto`），元素不存在时
-静默不写。句子与选择器均经 `JSON.stringify` 转义。
-
-### 4.4 回调（`callback`，JSONP 兼容）
-
-`callback` 指定的函数会被调用，**收到的是 JSON 字符串而非对象**，
-调用方需用 `JSON.parse()` 解析。这是历史约定，不得悄悄改成传对象。
-
-- JSON + callback：`;callback("<JSON 字符串>");`
-- text + callback：`;callback("<语录正文>");`
-- js + callback：`;callback("<JS 脚本字符串>");`
-
-`Content-Type` 为 `application/javascript; charset=UTF-8`。
-
-## 5. 错误响应
-
-错误体一律为 JSON：`{code, message, timestamp}`，其中 `code` 等于 HTTP
-状态码，`timestamp` 为 Unix 毫秒时间戳。正式环境不输出堆栈与内部细节
-（`DEV_ENV=true` 时 `message` 为原始错误信息，仅用于调试）。
+`/api` 的错误响应始终为 JSON 格式，不受 `encode` 与 `callback` 参数影响。错误对象包含 `code`、`message`、`timestamp` 三个字段，其中 `code` 与 HTTP 状态码一致。
 
 | 状态码 | 含义 |
 | --- | --- |
-| 400 | 参数非法：`mode`、`min_length`、`max_length`、`callback`、`select` 校验失败 |
-| 403 | 不支持的部署域名（见第 7 节） |
-| 404 | 未知分类，或没有符合长度条件的句子 |
-| 405 | 非 GET / OPTIONS 方法，响应带 `Allow: GET, OPTIONS` |
-| 500 | 服务器内部错误或数据错版（选中核对失败、静态语料校验失败等） |
+| 400 | 参数不合法，或最大长度小于最小长度 |
+| 403 | 请求域名不在部署白名单内 |
+| 404 | 分类代码未知，或无符合条件的语录 |
+| 405 | 请求方法不受支持 |
+| 500 | 服务内部错误，如静态语料不可用，或语料重读后仍与索引不一致 |
 
-## 6. 响应头
+```json
+{"code":400,"message":"min_length 必须是正整数","timestamp":1797300000000}
+```
 
-所有动态响应（正常、错误、JSONP、纯文本）都带：
+生产环境下 HTTP 500 响应不披露内部错误详情；仅当调试环境变量 `DEV_ENV=true` 时返回原始错误消息。除无响应体的预检请求外，随机语录的成功与错误响应均携带 `Cache-Control: no-store`。接口同时返回 `Access-Control-Allow-Origin: *`、`Access-Control-Allow-Methods: GET, OPTIONS`、`Access-Control-Allow-Headers: Content-Type`、`Access-Control-Max-Age: 86400`、`X-Content-Type-Options: nosniff` 与 `X-Source-Code`；跨域调用不应携带凭据。
 
-- `Access-Control-Allow-Origin: *`（公开只读接口，不带凭据 Cookie 的 CORS 授权）
-- `Cache-Control: no-store`（随机接口，不得缓存某一条结果）
-- `X-Content-Type-Options: nosniff`
-- `X-Source-Code: https://github.com/jiandan2020/hitokoto-edgeone`
+域名校验适用于 HTTP 与 HTTPS 请求，接受主域名、两条专线子域名及 `*.edgeone.cool`；Cloudflare 默认的 `*.pages.dev` 不在白名单内。自建部署时须在 `api-core/handler.js` 中配置实际部署域名。
 
-`OPTIONS` 预检额外带 `Access-Control-Allow-Methods: GET, OPTIONS` 与
-`Access-Control-Max-Age: 86400`。
+## 运行状态接口
 
-## 7. 部署域名检查
+### 请求
 
-请求协议须为 `http:` 或 `https:`，且主机名须为 `hitokoto.xzccs.top`
-或 `*.edgeone.cool`，否则 **403**。检查发生在读取语料之前。
-预览部署域名是否命中白名单，见第 9 节待确认项。
+```http
+GET /status
+```
 
-## 8. 缓存与数据完整性（实现可变，行为不变）
+该接口为同站只读 JSON 探针，与 `/stats` 运行状况页面相互独立，且不写入 KV。`?format=json&probe=read` 参数仍可使用；省略参数时行为相同，`probe=write` 亦不会触发任何写入。其他方法返回 HTTP 405（携带 `Allow: GET`，正文为 `Method Not Allowed`），不采用 `/api` 的错误格式，亦不承诺相同的 CORS 响应头。
 
-- 语料唯一真源是仓库 `sentences/`；运行时不远程拉 GitHub Raw。
-- 三层读取：实例内缓存（L1，1 小时 TTL，最多 12 个分类，单飞合并）→
-  可选 KV（L2，跨实例共享）→ 同部署静态文件（L3，数据源）。
-  KV 未绑定、读写失败时一律退回静态文件，接口照常工作。
-- 句子索引在构建时内联进生成的边缘函数，冷启动不另取索引文件。
-- KV 键按内容摘要分键（`sentences_<分类>_<sha256>`）；内容一变键就变，
-  旧键自然失效。KV 数据须结构完整才可用，损坏时回退静态文件并修好 KV。
-- 静态文件按原始字节核验 sha256 摘要，不符不解析、不缓存、不回填，
-  直接 500。索引与语料版本不一致时构建失败，不输出随机错句。
-- `context.waitUntil` 可用时 KV 回填放后台跑，响应不等它；没有时同步写。
+```bash
+curl 'https://cn.<your-domain>/status'
+curl 'https://global.<your-domain>/status'
+```
 
-## 9. 延迟基线（2026-11-20 记录）
+### 响应字段
 
-基线只用于判断"有没有明显退化"，不承诺绝对数值。
-
-| 测量方 | 时间 | 方法 | /api 结果 |
-| --- | --- | --- | --- |
-| 用户笔记本 | 2026-11-17 | 10 次 curl，中位 | **152 ms** |
-| 用户手机 | 2026-11-17 | 浏览器请求 | **约 104 ms** |
-| 本助手 VM | 2026-11-20 | 10 次 curl | 中位 3437 ms，最小 2563 ms，p90 5870 ms，最大 18805 ms |
-
-**本助手 VM 的数字不代表接口速度**：VM 走海外出口链路，2–3 秒是出口
-瓶颈；判断接口快慢以用户自己跑出来的数字为准。后续回归以"用户侧
-中位不出现无解释的大幅退化"为标准，不以 VM 数字为准。
-
-## 10. 契约测试映射
-
-| 契约点 | 测试文件 |
+| 字段 | 含义 |
 | --- | --- |
-| 7 个字段与类型 | `test/api-contract.test.mjs` |
-| 分类、长度、模式行为 | `test/api-contract.test.mjs`、`test/api.test.mjs` |
-| 三种返回格式与 Content-Type | `test/api-contract.test.mjs` |
-| 错误体结构、405 / 403 / 404 | `test/api-contract.test.mjs` |
-| 参数严格校验、边界、回调注入防护 | `test/api.test.mjs` |
-| KV 损坏回退、摘要校验、选中核对 | `test/api.test.mjs` |
-| 长度索引与生成产物一致性 | `npm run build` 中的 `check-deployment.js` |
+| `ok` | 是否已绑定 KV、识别到分类且每个分类均探测到非零缓存条数。该字段不是 API 可用性的判据，亦不要求索引存储于 KV。 |
+| `timestamp` | 实际探测时刻的 Unix 毫秒时间戳 |
+| `version` | 同部署 `package.json` 中的应用版本，无法读取时为 `null` |
+| `sentenceVersion` | 同部署索引的语料内容摘要，无法读取时为 `null`；与 `/version.json` 中的上游 `bundle_version` 不是同一概念 |
+| `error` | 索引不可用时为 `句子索引不可用`，否则为 `null` |
+| `kv.bound` | 是否检测到 KV 绑定 |
+| `kv.indexCached` | 是否存在匹配的旧式 KV 索引键。当前索引随函数打包，该字段为 `false` 可属正常 |
+| `kv.categoriesCached` / `kv.categoriesTotal` | 探测到缓存的分类数与本次检查的分类总数；未绑定 KV 时均为 0 |
+| `kv.sentencesCached` | 本次探测统计的缓存条数之和，不代表语料总数 |
 
-## 11. 待确认（v5.1 第 4 期处理，不阻塞第 0–1 期）
+探针在索引故障时仍可能返回 HTTP 200，调用方应结合 `error` 与各字段综合判断；API 健康状态应通过请求 `/api` 单独确认。成功探测结果在同一实例内复用 30 秒快照，并合并并发探测；失败快照不缓存。HTTP 响应始终携带 `Cache-Control: no-store`。分类计数优先采用与索引期望条数一致的计数键，否则回退为统计 KV 正文条目；该探测不构成正文完整性校验。国内与海外 KV 相互独立，冷启动、未预热或传播延迟均可能导致两端状态暂时不一致。6.0.0 已移除 `statsCached`、`dailyStatsCached` 字段及全部访问统计接口。
 
-- 预览部署域名是否命中 `*.edgeone.cool` 白名单：需在 Makers 控制台
-  点一次预览链接，访问其 `/api` 看 200 还是 403，再决定白名单是否调整。
-- 延迟 p50 / p95 的持续观测方式。平台指标是否可用、是否采样，待定。
+## 自建部署与缓存机制
+
+EdgeOne 与 Cloudflare Pages 运行同一份接口实现。语料索引随函数打包；分类正文按需依次读取实例内缓存（有效期 1 小时，最多 12 个分类）、可选 KV 与同部署静态文件。正文及计数键按分类内容摘要分键，两端 KV 不共享。选中语录与索引不一致时，服务保留同一抽取位置，绕过前两层缓存重读静态文件，核对通过后回填缓存；重读仍不一致时返回 HTTP 500。条件允许时对静态文件原始字节进行 SHA-256 校验；运行时不支持 Web Crypto 时，退回结构校验与抽取结果校验。`waitUntil` 可用时缓存回填在后台执行，否则同步写入；KV 故障本身不应阻断静态语料回退。
+
+接口行为变更时，应同步更新本文档及契约测试（`test/api-contract.test.mjs`）、API 测试（`test/api.test.mjs`）与状态测试（`test/status.test.mjs`）。构建产物一致性由 `npm run build` 检查。部署与同步流程见 [README](../README.md)；语料来源于 [sentences-bundle](https://github.com/hitokoto-osc/sentences-bundle)，代码采用 [AGPL-3.0](../LICENSE) 许可证。

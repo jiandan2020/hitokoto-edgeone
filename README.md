@@ -1,118 +1,98 @@
-# Hitokoto EdgeOne
+# 一言 API
 
-基于腾讯云 EdgeOne Makers 的中文随机语录 API，支持分类与长度筛选、多种响应格式，提供配套的在线演示、接口文档和运行状况页面。
+一言 API 是一个中文随机语录服务，前端基于 Vue 3 与 Vite，接口由边缘函数提供。服务支持 12 个语录分类、长度区间筛选、两种抽取模式，以及 JSON、纯文本与 JavaScript 三种输出格式。
 
-前端使用 Vue 3 与 Vite，接口由 EdgeOne 边缘函数提供。语料随项目部署，支持可选的 KV 共享缓存。
+[接口契约](docs/api-contract.md) · [更新日志](CHANGELOG.md)
 
-[在线体验](https://hitokoto.xzccs.top/) · [接口文档](https://hitokoto.xzccs.top/docs) · [运行状况](https://hitokoto.xzccs.top/stats) · [更新日志](CHANGELOG.md)
+## 部署拓扑
 
-## 功能
+生产环境采用双平台部署，同一份代码分别运行于腾讯云 EdgeOne 与 Cloudflare Pages，并通过 DNS 地域线路分流：
 
-- 支持 12 个语录分类和包含边界的长度筛选。
-- 提供全库等概率与分类均衡两种抽取模式。
-- 支持 JSON、纯文本、JavaScript 脚本及回调输出。
-- 支持跨域调用，随机语录响应使用 `Cache-Control: no-store`。
-- 提供在线调试、语录复制与分享、深浅色主题和移动端布局。
-- 提供 API 可用性与 KV 缓存状态展示。
+| 入口 | 线路 | 说明 |
+| --- | --- | --- |
+| 主域名 | 地域分流 | 中国大陆请求由 EdgeOne 响应，境外请求由 Cloudflare Pages 响应，同一域名直接提供服务，不发生跳转 |
+| `cn.` 子域名 | 国内专线 | 固定指向 EdgeOne，供大陆网络及国内侧状态核查使用 |
+| `global.` 子域名 | 海外专线 | 固定指向 Cloudflare Pages，供境外网络及海外侧状态核查使用 |
 
-## 快速调用
+三个入口的接口路径与参数完全一致。两端部署自同一 `main` 分支，但发布时间、语料版本与 KV 缓存状态相互独立；核对线上版本时应分别查询两条专线的 `/status`，不应以会分流的主域名为唯一依据。本文档以仓库 `main` 分支 6.0.0 版本为准。
+
+## 快速开始
 
 ```bash
-curl "https://hitokoto.xzccs.top/api"
+# 随机返回一条 JSON 语录
+curl 'https://<your-domain>/api'
+
+# 指定分类与长度区间，返回纯文本
+curl 'https://<your-domain>/api?c=i&min_length=10&max_length=20&encode=text'
 ```
 
-在网页中获取并显示一条语录。
+主要参数如下，完整定义见[接口契约](docs/api-contract.md)：
+
+- `c`：分类代码，取值 `a`–`l`；省略时不限分类。
+- `mode`：抽取模式。`weighted`（默认）为全体候选等概率抽取；`category`（别名 `balanced`）为先等概率选择分类、再在分类内等概率抽取。
+- `min_length` / `max_length`：长度区间，包含边界，按语料记录的 `length` 字段筛选。
+- `encode`：输出格式，取值 `json`（默认）、`text`、`js`；`select` 与 `callback` 为兼容参数，细节见接口契约。
+
+浏览器端建议使用 `fetch` 读取 JSON，并通过 `textContent` 渲染语录正文：
 
 ```html
 <p id="quote">正在获取语录…</p>
 <script>
-  const element = document.getElementById("quote");
-
-  fetch("https://hitokoto.xzccs.top/api")
+  const quote = document.querySelector("#quote");
+  fetch("https://<your-domain>/api")
     .then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.json();
     })
-    .then((data) => {
-      element.textContent = data.hitokoto;
-    })
-    .catch(() => {
-      element.textContent = "语录暂不可用，请稍后重试。";
-    });
+    .then(({ hitokoto }) => { quote.textContent = hitokoto; })
+    .catch(() => { quote.textContent = "语录暂不可用，请稍后再试。"; });
 </script>
 ```
 
-### 常用参数
+## 路由一览
 
-接口路径为 `/api`，支持 `GET` 与 `OPTIONS`。
-
-| 参数 | 用途 | 示例 |
-| --- | --- | --- |
-| `c` | 指定一个分类，取值为 `a` 至 `l` | `c=a` |
-| `mode` | `weighted` 为默认的全库等概率抽取，`category` 为分类均衡抽取，`balanced` 为其别名 | `mode=category` |
-| `encode` | 返回格式，支持 `json`、`text`、`js`，默认为 JSON | `encode=text` |
-| `min_length` | 最小长度，正整数，包含边界 | `min_length=10` |
-| `max_length` | 最大长度，正整数，包含边界 | `max_length=20` |
-| `select` | JavaScript 输出的目标元素，仅用于 `encode=js`，支持简单的 ID、类名或标签选择器 | `select=%23quote` |
-| `callback` | 将结果包装为指定函数调用，支持合法的函数名或属性路径 | `callback=show` |
-
-长度按语料记录的 `length` 字段筛选。省略长度参数时，对应方向不限长度。分类代码 `a` 至 `l` 依次对应动画、漫画、游戏、文学、原创、网络、其他、影视、诗词、网易云、哲学和抖机灵。
-
-JSON 响应包含 `id`、`hitokoto`、`type`、`from`、`from_who`、`length` 和 `timestamp`。`from_who` 可为 `null`，`timestamp` 的单位为毫秒。JSON 回调接收 JSON 字符串，调用方可使用 `JSON.parse()` 解析。`encode=js` 返回向目标元素写入语录的脚本。
-
-```bash
-# 获取诗词分类
-curl "https://hitokoto.xzccs.top/api?c=i"
-
-# 获取长度为 10 至 20 的语录
-curl "https://hitokoto.xzccs.top/api?min_length=10&max_length=20"
-
-# 获取纯文本
-curl "https://hitokoto.xzccs.top/api?encode=text"
-```
-
-完整参数规则、响应示例与错误说明见[接口文档](https://hitokoto.xzccs.top/docs)。
-
-## 部署到 EdgeOne Makers
-
-将仓库导入 EdgeOne Makers，使用以下构建设置。建议使用 Node.js 22，与仓库 CI 环境保持一致。
-
-| 配置 | 值 |
+| 路径 | 说明 |
 | --- | --- |
-| 生产分支 | `main` |
-| 项目根目录 | 仓库根目录 |
+| `/` | 语录演示页面 |
+| `/docs` | 接口说明与在线调试 |
+| `/stats` | 运行状况页面，展示 API 可用性、KV 缓存状态与请求往返时间 |
+| `/api` | 随机语录接口，支持 `GET` 与 CORS 预检 `OPTIONS` |
+| `/status` | 只读 JSON 状态探针，用于核对应用版本、语料版本与 KV 状态 |
+| `/version.json` | 上游语料清单，`bundle_version` 为上游版本号 |
+| `/LICENSE` | 许可证正文 |
+
+6.0.0 起不再提供 `/stats-data`、`/stats-daily` 及访问量统计，`/stats` 运行状况页面予以保留。前端为单页应用，未匹配的页面路径由前端渲染“页面不存在”；页面返回 HTTP 200 不代表 API 可用，API 健康状态应以 `/api` 的实际响应为准。
+
+## 部署说明
+
+两端均以仓库根目录为构建根目录，生产分支为 `main`。建议使用 Node.js 22，与 CI 环境保持一致。
+
+| 配置项 | 值 |
+| --- | --- |
 | 安装命令 | `npm ci` |
 | 构建命令 | `npm run build` |
-| 输出目录 | `dist` |
+| 静态输出目录 | `dist` |
+| EdgeOne 函数目录 | 仓库根目录 `edge-functions/` |
+| Cloudflare Pages 函数目录 | 仓库根目录 `functions/`，复用同一份函数实现 |
 
-构建会生成前端页面、复制语料和静态文件，并校验索引、分类摘要与生成的边缘函数是否一致。`dist/` 由构建生成，已加入 Git 忽略列表。`edge-functions/` 位于仓库根目录，由 Makers 识别并提供对应接口。
+部署时须确保平台正确识别对应的函数目录，仅上传 `dist/` 不构成完整的双端部署。构建过程会将同源语料、索引与许可证等静态文件复制至 `dist/`，并校验生成产物的一致性。
 
-### 自定义域名
+主域名需在两端分别绑定并配置有效 HTTPS 证书，地域线路的划分由权威 DNS 决定。`/api` 实施部署域名白名单校验，当前接受主域名、两条专线子域名及 `*.edgeone.cool`，Cloudflare 默认的 `*.pages.dev` 不在白名单内。自建域名部署时，须先更新 `api-core/handler.js` 中的白名单，再执行 `npm run generate` 重新生成产物并部署。验收时应分别通过两条专线核查 `/`、`/docs`、`/stats`、`/api` 与 `/status`，并从不同地区核查主入口的分流结果。
 
-当前 API 的域名校验允许 `hitokoto.xzccs.top` 和 `*.edgeone.cool`。使用其他自定义域名时，修改 `api-core/handler.js` 中的域名校验，再运行 `npm run generate`，提交源文件和生成产物。
+### KV 缓存与语料同步
 
-边缘函数需要访问同一部署中的静态语料。部署后检查首页、`/docs`、`/stats` 和 `/api`，确认页面深链接与边缘函数路由均可访问。
+- KV 为可选缓存层。两平台分别创建命名空间，生产绑定名均为 `hitokoto_kv`；EdgeOne 通过全局变量注入，Cloudflare Pages Functions 通过 `context.env` 读取。两个命名空间互不相通。
+- 语录读取依次命中实例内缓存、KV 与同部署的静态语料。索引随函数打包，分类缓存按内容摘要分键。未绑定 KV 或 KV 请求失败时，只要静态语料可用，接口仍可正常提供服务。随机接口的 `Cache-Control: no-store` 仅约束 HTTP 缓存，不影响内部语料缓存。
+- 语料同步工作流每日北京时间 03:17 检查上游更新，亦可手动触发。工作流对同一上游快照完成校验与产物再生成，仅在语料发生变化时推送 `main`；是否自动上线取决于两端的 Git 集成配置。
+- 新语料推送后，工作流按国内、海外顺序分别等待两条专线的 `/status` 中 `sentenceVersion` 与目标一致，随后逐分类请求预热 KV。当前为顺序执行，国内步骤失败将使工作流提前退出，排障时可单独执行海外预热。不应从境外仅预热会分流的主域名。
+- 双线发布与日常巡检应分别核查 `/api` 可用性，以及 `/status` 报告的应用版本、语料摘要与 KV 覆盖情况；KV 覆盖与 API 可用性为两个独立维度，应分开判断。
 
-### 可选的 KV 缓存
+```bash
+node scripts/warm-kv.mjs https://cn.<your-domain>
+node scripts/warm-kv.mjs https://global.<your-domain>
+```
 
-在项目中绑定变量名为 `hitokoto_kv` 的 KV 命名空间，可启用跨实例共享缓存。未绑定时，语录接口使用实例内缓存和同源静态语料。
-
-分类数据按需加载，当前索引内嵌在生成的边缘函数中。详细配置见 [KV 设置](docs/kv-setup.md)。
-
-## 页面与接口
-
-| 路径 | 功能 |
-| --- | --- |
-| `/` | 随机语录演示 |
-| `/docs` | 接口文档与在线调试 |
-| `/stats` | API 可用性与缓存状态 |
-| `/api` | 随机语录接口 |
-| `/status` | 只读 JSON 状态探针 |
-| `/LICENSE` | 项目许可证正文 |
-
-前端使用 SPA 路由。未知页面路径由前端显示“页面不存在”，静态回退响应的 HTTP 状态为 200。
-
-## 本地开发与维护
+## 本地开发
 
 ```bash
 git clone https://github.com/jiandan2020/hitokoto-edgeone.git
@@ -121,43 +101,8 @@ npm ci
 npm run dev
 ```
 
-`npm run dev` 启动 Vite 前端开发服务。仓库未配置本地边缘函数模拟或 API 代理，页面中的同源接口请求需要配合模拟数据、代理或 EdgeOne 预览部署调试。
-
-| 命令 | 用途 |
-| --- | --- |
-| `npm run dev` | 启动前端开发服务 |
-| `npm run generate` | 从语料与 API 源文件生成索引、摘要清单和边缘入口 |
-| `npm run lint` | 检查 JavaScript 与 Vue 源码 |
-| `npm test` | 运行后端测试 |
-| `npm run test:web` | 运行前端测试 |
-| `npm run build` | 构建页面、复制静态文件并校验部署产物 |
-
-修改 `api-core/` 或 `sentences/` 后，运行 `npm run generate`，并提交对应的 `sentence-index.json` 与 `edge-functions/api.js`。随后执行 lint、两套测试与构建。CI 在推送到 `main` 或向 `main` 提交拉取请求时运行检查。
-
-### 同步上游语料
-
-“同步一言句子库”工作流每天北京时间 03:17 检查上游，也可在 Actions 中手动运行。工作流从同一上游快照读取语料和清单，验证并生成部署文件后，仅在内容变化时提交到 `main`。自动上线取决于 EdgeOne 的仓库集成设置。
-
-### 目录说明
-
-| 位置 | 内容 |
-| --- | --- |
-| `src/` | Vue 页面、组件、样式与前端测试 |
-| `api-core/` | 语录 API 源逻辑（参数、抽取、缓存、响应等模块） |
-| `edge-functions/` | EdgeOne 边缘函数入口 |
-| `functions/` | Cloudflare Pages Functions 入口（境外镜像，复用 edge-functions 实现） |
-| `sentences/` | 分类语料 |
-| `sentence-index.json` | 语料索引、版本与分类摘要 |
-| `scripts/` | 静态文件复制与预热脚本 |
-| `test/` | 后端测试 |
-| `.github/workflows/` | CI 与语料同步 |
-
-## 版本与更新记录
-
-项目版本由 `package.json` 管理，语料版本由 `version.json` 管理。发布 API 实现变更时，同步更新包版本、锁文件与 `apiUpdatedAt`。详细历史见 [CHANGELOG.md](CHANGELOG.md)。
+`npm run dev` 仅启动 Vite 前端，不模拟生产边缘函数；接口调试可使用平台预览环境或本地代理。修改 `api-core/` 或 `sentences/` 后，须执行 `npm run generate` 并提交再生成的 `edge-functions/api.js` 与 `sentence-index.json`，同时运行 `npm run lint`、`npm test`、`npm run test:web` 与 `npm run build` 验证。发布 API 变更时，应同步维护包版本、锁文件与 `apiUpdatedAt`。
 
 ## 数据来源与许可证
 
-语料来自 [hitokoto-osc/sentences-bundle](https://github.com/hitokoto-osc/sentences-bundle)，使用语料时请查阅上游的著作权声明。
-
-项目代码采用 [AGPL-3.0 许可证](LICENSE)。使用、修改与分发时请遵循许可证条款。
+语录数据来源于 [hitokoto-osc/sentences-bundle](https://github.com/hitokoto-osc/sentences-bundle)，语料相关权利以其上游声明为准。本项目代码采用 [AGPL-3.0](LICENSE) 许可证。
