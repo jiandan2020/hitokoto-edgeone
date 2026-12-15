@@ -1,6 +1,6 @@
 # 一言 API 接口契约
 
-本文档定义一言 API 的公开接口行为，适用于主入口 [hitokoto.xzccs.top](https://hitokoto.xzccs.top/)（中国大陆由 EdgeOne 响应、境外由 Cloudflare Pages 响应，同一域名直接提供服务）、国内专线 [cn.hitokoto.xzccs.top](https://cn.hitokoto.xzccs.top/) 与海外专线 [global.hitokoto.xzccs.top](https://global.hitokoto.xzccs.top/)。三个入口共用同一接口契约；两端的部署版本与缓存状态相互独立，应分别核查。本文档以仓库 `main` 分支 6.0.0 版本为准，不保证所有节点均已上线该版本。在线调试页面使用当前站点的同源接口。
+本文档定义一言 API 的公开接口行为，适用于主入口 [hitokoto.xzccs.top](https://hitokoto.xzccs.top/)（中国大陆由 EdgeOne 响应、境外由 Cloudflare Pages 响应，同一域名直接提供服务）、国内专线 [cn.hitokoto.xzccs.top](https://cn.hitokoto.xzccs.top/) 与海外专线 [global.hitokoto.xzccs.top](https://global.hitokoto.xzccs.top/)。三个入口共用同一接口契约；两端的部署版本与缓存状态相互独立，应分别核查。
 
 ## 随机语录接口
 
