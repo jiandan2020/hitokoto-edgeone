@@ -74,8 +74,11 @@ export default async function onRequest(context) {
             return createResponse(400, "max_length 不能小于 min_length");
         }
 
+        // 部署域名白名单：主域名（大陆 EdgeOne / 境外 Cloudflare 地域
+        // 分流）、cn 国内专线、global 国外专线，以及 EdgeOne 预览域名。
         const hostname = url.hostname.toLowerCase();
-        if (!["http:", "https:"].includes(url.protocol) || !(hostname === "hitokoto.xzccs.top" || hostname.endsWith(".edgeone.cool"))) {
+        const allowedHostnames = ["hitokoto.xzccs.top", "cn.hitokoto.xzccs.top", "global.hitokoto.xzccs.top"];
+        if (!["http:", "https:"].includes(url.protocol) || !(allowedHostnames.includes(hostname) || hostname.endsWith(".edgeone.cool"))) {
             return createResponse(403, "不支持的部署域名");
         }
         const cookie = (request.headers.get("cookie") || "").split(";").map(part => part.trim())

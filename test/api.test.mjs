@@ -95,6 +95,17 @@ test("unsupported host is rejected with 403, not 500", async () => {
     assert.equal(res.status, 403);
 });
 
+test("cn/global 专线域名在白名单内，正常出句", async () => {
+    for (const host of ["cn.hitokoto.xzccs.top", "global.hitokoto.xzccs.top"]) {
+        const res = await handler({
+            request: new Request(`https://${host}/api?c=a`),
+        });
+        assert.equal(res.status, 200, host);
+        const data = await res.json();
+        assert.equal(data.type, "a");
+    }
+});
+
 test("unknown category returns 404", async () => {
     const res = await req("/api?c=z");
     assert.equal(res.status, 404);

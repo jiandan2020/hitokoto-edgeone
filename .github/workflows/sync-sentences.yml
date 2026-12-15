@@ -69,4 +69,7 @@ jobs:
           set -euo pipefail
           version=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync("sentence-index.json", "utf8")).version)')
           echo "新句子版本：${version}"
-          node scripts/warm-kv.mjs https://hitokoto.xzccs.top "$version"
+          # 主域名已地域分流（大陆 EdgeOne / 境外 Cloudflare），Actions 在
+          # 境外，预热主域名只会热到 Cloudflare；改走两条专线各热一遍。
+          node scripts/warm-kv.mjs https://cn.hitokoto.xzccs.top "$version"
+          node scripts/warm-kv.mjs https://global.hitokoto.xzccs.top "$version"

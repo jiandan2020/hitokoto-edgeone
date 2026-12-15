@@ -46,13 +46,17 @@ const paths = [..."abcdefghijkl"].map(category => `/api?c=${category}`);
 paths.push("/api?mode=category", "/stats-data", "/stats-daily");
 let failed = 0;
 for (const path of paths) {
+    // 统计预热失败只警告不算失败：境外镜像未配腾讯统计密钥时
+    // /stats-data 必然 503，不该让整个同步工作流变红；分类语料
+    // 预热失败仍是硬失败。
+    const optional = path.startsWith("/stats-");
     try {
         const response = await fetch(`${base}${path}`, { signal: AbortSignal.timeout(10000) });
         console.log(`${response.status} ${path}`);
-        if (!response.ok) {failed += 1;}
+        if (!response.ok && !optional) {failed += 1;}
     } catch (error) {
         console.error(`失败 ${path}: ${error.message}`);
-        failed += 1;
+        if (!optional) {failed += 1;}
     }
 }
 if (failed > 0) {

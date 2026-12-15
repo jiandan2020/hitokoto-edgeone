@@ -471,7 +471,8 @@ async function onRequest(context) {
       return createResponse(400, "max_length \u4E0D\u80FD\u5C0F\u4E8E min_length");
     }
     const hostname = url.hostname.toLowerCase();
-    if (!["http:", "https:"].includes(url.protocol) || !(hostname === "hitokoto.xzccs.top" || hostname.endsWith(".edgeone.cool"))) {
+    const allowedHostnames = ["hitokoto.xzccs.top", "cn.hitokoto.xzccs.top", "global.hitokoto.xzccs.top"];
+    if (!["http:", "https:"].includes(url.protocol) || !(allowedHostnames.includes(hostname) || hostname.endsWith(".edgeone.cool"))) {
       return createResponse(403, "\u4E0D\u652F\u6301\u7684\u90E8\u7F72\u57DF\u540D");
     }
     const cookie = (request.headers.get("cookie") || "").split(";").map((part) => part.trim()).filter((part) => /^(eo_token|eo_time)=/.test(part)).join("; ");
