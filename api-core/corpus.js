@@ -2,7 +2,7 @@
 // 本模块引用构建时注入的全局量 embeddedSentenceIndex 与 sentenceVersion
 //（见 build.js 前缀的常量声明），运行时由打包产物提供。
 import { CACHE_LIMIT, CACHE_TTL_MS, FETCH_TIMEOUT_MS } from "./constants.js";
-import { expectedSentenceHash, indexKvKey, kvGetJson, kvPutJson, sentencesKvKey, sha256Hex } from "./kv.js";
+import { backfillSentences, expectedSentenceHash, indexKvKey, kvGetJson, kvPutJson, sentencesCountKvKey, sentencesKvKey, sha256Hex } from "./kv.js";
 import { timeoutSignal } from "./timeout.js";
 import { isValidSentenceRecords } from "./validate.js";
 
@@ -46,8 +46,8 @@ export async function loadSentencesFromStatic(asset, cookie, category) {
 export async function commitRecoveredSentences(asset, kv, category, records, waitUntil) {
     cacheSentences(asset.toString(), records);
     if (kv && category) {
-        if (waitUntil) { waitUntil(kvPutJson(kv, sentencesKvKey(category), records)); }
-        else { await kvPutJson(kv, sentencesKvKey(category), records); }
+        if (waitUntil) { waitUntil(backfillSentences(kv, category, records)); }
+        else { await backfillSentences(kv, category, records); }
     }
 }
 
@@ -69,6 +69,16 @@ export async function loadSentences(asset, cookie, kv, category, waitUntil) {
             const fromKv = await kvGetJson(kv, sentencesKvKey(category));
             if (isValidSentenceRecords(fromKv, category)) {
                 cacheSentences(key, fromKv);
+                // 顺手补计数键（存量 KV 还没有）：只在缺失或对不上时写，
+                // 后台跑不挡响应；失败无妨，/status 会回退读正文。
+                const ensureCount = (async () => {
+                    const stored = await kvGetJson(kv, sentencesCountKvKey(category));
+                    if (!stored || stored.count !== fromKv.length) {
+                        await kvPutJson(kv, sentencesCountKvKey(category), { count: fromKv.length });
+                    }
+                })();
+                if (waitUntil) { waitUntil(ensureCount); }
+                else { await ensureCount; }
                 return fromKv;
             }
         }
@@ -78,8 +88,8 @@ export async function loadSentences(asset, cookie, kv, category, waitUntil) {
         const records = await fetchSentences(asset, cookie, category);
         cacheSentences(key, records);
         if (kv && category) {
-            if (waitUntil) { waitUntil(kvPutJson(kv, sentencesKvKey(category), records)); }
-            else { await kvPutJson(kv, sentencesKvKey(category), records); }
+            if (waitUntil) { waitUntil(backfillSentences(kv, category, records)); }
+            else { await backfillSentences(kv, category, records); }
         }
         return records;
     })();

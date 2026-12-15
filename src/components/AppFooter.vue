@@ -19,45 +19,10 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from "vue";
-
-const apiVersion = ref("");
-const bundleVersion = ref("");
-
-async function loadApiVersion() {
-    try {
-        const response = await fetch("/package.json");
-        if (!response.ok) {
-            return;
-        }
-        const data = await response.json();
-        if (data && typeof data.version === "string" && data.version) {
-            apiVersion.value = data.version;
-        }
-    } catch {
-        // 拉不到时不显示，不影响页脚其他内容
-    }
-}
-
-async function loadBundleVersion() {
-    try {
-        const response = await fetch("/version.json");
-        if (!response.ok) {
-            return;
-        }
-        const data = await response.json();
-        if (data && typeof data.bundle_version === "string" && data.bundle_version) {
-            bundleVersion.value = data.bundle_version;
-        }
-    } catch {
-        // 拉不到时不显示，不影响页脚其他内容
-    }
-}
-
-onMounted(() => {
-    loadApiVersion();
-    loadBundleVersion();
-});
+// 版本信息构建时注入（vite.config.js 的 define），不再运行时请求
+// /package.json 与 /version.json，显示与部署产物一致。
+const apiVersion = typeof __API_VERSION__ === "string" ? __API_VERSION__ : "";
+const bundleVersion = typeof __BUNDLE_VERSION__ === "string" ? __BUNDLE_VERSION__ : "";
 </script>
 
 <style scoped>

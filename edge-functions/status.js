@@ -6,8 +6,13 @@
 // 探针只读，不写 KV：?probe=read 与默认相同（只读）；?probe=write 已移除，
 // 再传它也不会触发写入。?format=json 仍可加，但返回一直是 JSON。
 // 注意：本函数与 /api 不共享实例内缓存，查到的是跨实例共享的 KV 真实状态。
-// 探测结果在实例内缓存 30 秒：一次探测要读 15 次 KV（12 个分类的完整
-// 语料等），公开接口无缓存会被反复查询放大。缓存的是快照对象而非
+// 探测结果在实例内缓存 30 秒：公开接口无缓存会被反复查询放大。
+// 分类缓存计数优先读小计数键（sentences_分类_摘要_count，回填时
+// 正文写成功后才写），不必把 12 个分类的完整语料读出来数条数；
+// 计数键缺失或与索引期望条数对不上时回退读正文实测。含义上，
+// categoriesCached 表示"该分类在当前摘要下已回填且条数与索引
+// 一致"；正文回填后被外部破坏时探测看不出来，靠 /api 自愈修复。
+// 缓存的是快照对象而非
 // Response，响应头照旧 no-store，timestamp 保留实际探测时间；并发
 // 查询合并成一轮探测。探测失败（静态索引不可用）不缓存，下次重试；
 // KV 未预热是正常状态，可以缓存。快照按 KV 绑定对象区分，绑定变化
@@ -134,6 +139,13 @@ async function probeStatus(url, cookie, kv) {
                 // 句子 KV 键按内容摘要分键（与 /api 的回填一致），摘要缺失时退回版本键。
                 const hash = indexData?.hashes && typeof indexData.hashes[category] === "string" ? indexData.hashes[category] : null;
                 const key = hash ? `sentences_${category}_${hash}` : `sentences_${category}_${sentenceVersion}`;
+                // 期望条数：索引里该分类各长度桶的位置数之和。
+                const buckets = index[category] && typeof index[category] === "object" ? Object.values(index[category]) : [];
+                const expected = buckets.reduce((sum, positions) => sum + (Array.isArray(positions) ? positions.length : 0), 0);
+                const storedCount = await kvGetJson(kv, `${key}_count`);
+                if (storedCount && Number.isSafeInteger(storedCount.count) && storedCount.count > 0 && storedCount.count === expected) {
+                    return storedCount.count;
+                }
                 const records = await kvGetJson(kv, key);
                 return Array.isArray(records) ? records.length : 0;
             }));

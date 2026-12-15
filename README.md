@@ -172,7 +172,6 @@ npm run dev
 | --- | --- |
 | `src/` | Vue 页面、组件、样式与前端测试 |
 | `api-core/` | 语录 API 源逻辑（参数、抽取、缓存、响应等模块） |
-| `functions/index.js` | 兼容入口，过渡期转发到 `api-core/handler.js` |
 | `edge-functions/` | EdgeOne 边缘函数入口 |
 | `sentences/` | 分类语料 |
 | `sentence-index.json` | 语料索引、版本与分类摘要 |

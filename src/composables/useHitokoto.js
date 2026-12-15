@@ -46,6 +46,20 @@ export function useHitokoto() {
         loading.value = true;
         error.value = null;
         try {
+            // 首页首条一言已由 index.html 提前请求（与 JS 加载并行）：
+            // 默认参数的第一次取句直接复用，消费一次即清除；预取
+            // 失败（null）或参数非默认时照常自己请求。
+            if (typeof window !== "undefined" && window.__hitokotoPrefetch && buildUrl() === "/api") {
+                const prefetched = window.__hitokotoPrefetch;
+                delete window.__hitokotoPrefetch;
+                const data = await prefetched;
+                if (data && typeof data.hitokoto === "string") {
+                    if (currentId === requestId) {
+                        quote.value = data;
+                    }
+                    return;
+                }
+            }
             const response = await fetch(buildUrl(), { signal: currentController.signal });
             if (!response.ok) {
                 throw new Error(`请求失败：${response.status}`);

@@ -16,6 +16,17 @@
         document.documentElement.setAttribute("data-theme", "light");
     }
 })();
+// 首页首条一言提前请求：与 Vue/组件 JS 加载并行，首页挂载时复用
+// 结果（useHitokoto 消费 window.__hitokotoPrefetch），不增加请求
+// 次数。只在首页路径预取；失败或超时 resolve null，首页会自己重请。
+if (window.location.pathname === "/") {
+    var prefetchController = typeof AbortController === "function" ? new AbortController() : null;
+    var prefetchTimer = prefetchController ? setTimeout(function () { prefetchController.abort(); }, 10000) : null;
+    window.__hitokotoPrefetch = fetch("/api", prefetchController ? { signal: prefetchController.signal } : undefined)
+        .then(function (response) { return response.ok ? response.json() : null; })
+        .catch(function () { return null; })
+        .finally(function () { if (prefetchTimer) { clearTimeout(prefetchTimer); } });
+}
 </script>
 </head>
 <body>

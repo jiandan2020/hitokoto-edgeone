@@ -193,4 +193,26 @@ describe("useHitokoto", () => {
         expect(abortCount).toBe(1);
         expect(loading.value).toBe(false);
     });
+
+    it("首条取句复用 index.html 预取结果，不再发请求", async () => {
+        globalThis.fetch = vi.fn();
+        window.__hitokotoPrefetch = Promise.resolve({ hitokoto: "预取的句子", from: "测试" });
+        const { quote, fetchQuote } = useHitokoto();
+        await fetchQuote();
+        expect(quote.value.hitokoto).toBe("预取的句子");
+        expect(globalThis.fetch).not.toHaveBeenCalled();
+        expect(window.__hitokotoPrefetch).toBeUndefined();
+    });
+
+    it("预取失败（null）时自己重新请求", async () => {
+        globalThis.fetch = vi.fn().mockResolvedValue({
+            ok: true,
+            json: async () => ({ hitokoto: "重新请求的句子", from: "测试" }),
+        });
+        window.__hitokotoPrefetch = Promise.resolve(null);
+        const { quote, fetchQuote } = useHitokoto();
+        await fetchQuote();
+        expect(quote.value.hitokoto).toBe("重新请求的句子");
+        expect(globalThis.fetch).toHaveBeenCalledWith("/api", expect.any(Object));
+    });
 });

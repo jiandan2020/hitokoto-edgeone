@@ -71,6 +71,9 @@ function sentencesKvKey(category) {
   }
   return `sentences_${category}_${sentenceVersion}`;
 }
+function sentencesCountKvKey(category) {
+  return `${sentencesKvKey(category)}_count`;
+}
 async function sha256Hex(data) {
   try {
     if (typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.digest === "function") {
@@ -98,8 +101,16 @@ async function kvGetJson(kv, key) {
 async function kvPutJson(kv, key, value) {
   try {
     await kv.put(key, JSON.stringify(value));
+    return true;
   } catch (error) {
     log("error", "kv_write_failed", { error });
+    return false;
+  }
+}
+async function backfillSentences(kv, category, records) {
+  const stored = await kvPutJson(kv, sentencesKvKey(category), records);
+  if (stored) {
+    await kvPutJson(kv, sentencesCountKvKey(category), { count: records.length });
   }
 }
 
@@ -184,9 +195,9 @@ async function commitRecoveredSentences(asset, kv, category, records, waitUntil)
   cacheSentences(asset.toString(), records);
   if (kv && category) {
     if (waitUntil) {
-      waitUntil(kvPutJson(kv, sentencesKvKey(category), records));
+      waitUntil(backfillSentences(kv, category, records));
     } else {
-      await kvPutJson(kv, sentencesKvKey(category), records);
+      await backfillSentences(kv, category, records);
     }
   }
 }
@@ -210,6 +221,17 @@ async function loadSentences(asset, cookie, kv, category, waitUntil) {
       const fromKv = await kvGetJson(kv, sentencesKvKey(category));
       if (isValidSentenceRecords(fromKv, category)) {
         cacheSentences(key, fromKv);
+        const ensureCount = (async () => {
+          const stored = await kvGetJson(kv, sentencesCountKvKey(category));
+          if (!stored || stored.count !== fromKv.length) {
+            await kvPutJson(kv, sentencesCountKvKey(category), { count: fromKv.length });
+          }
+        })();
+        if (waitUntil) {
+          waitUntil(ensureCount);
+        } else {
+          await ensureCount;
+        }
         return fromKv;
       }
     }
@@ -217,9 +239,9 @@ async function loadSentences(asset, cookie, kv, category, waitUntil) {
     cacheSentences(key, records);
     if (kv && category) {
       if (waitUntil) {
-        waitUntil(kvPutJson(kv, sentencesKvKey(category), records));
+        waitUntil(backfillSentences(kv, category, records));
       } else {
-        await kvPutJson(kv, sentencesKvKey(category), records);
+        await backfillSentences(kv, category, records);
       }
     }
     return records;

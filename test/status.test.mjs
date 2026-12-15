@@ -38,6 +38,7 @@ function populateKv(kv) {
     for (const category of Object.keys(indexData.index)) {
         const records = JSON.parse(readFileSync(new URL(`../sentences/${category}.json`, import.meta.url), "utf8"));
         kv.store.set(`sentences_${category}_${indexData.hashes[category]}`, JSON.stringify(records));
+        kv.store.set(`sentences_${category}_${indexData.hashes[category]}_count`, JSON.stringify({ count: records.length }));
     }
     kv.store.set("stats_data_cache", JSON.stringify({ data: { requests: 1 }, expires: Date.now() + 600000 }));
     kv.store.set("daily_stats_cache", JSON.stringify({ data: { domain: "hitokoto.xzccs.top", startDate: "2026-11-15", days: { "2026-11-15": 10 } }, expires: Date.now() + 3600000 }));
@@ -329,6 +330,44 @@ test("snapshot cache: failed probe is not cached and pending is cleared", async 
         assert.equal(recovered.ok, true);
     } finally {
         globalThis.fetch = prevFetch;
+        delete globalThis.hitokoto_kv;
+    }
+});
+
+test("count keys: probe reads counts, not category bodies", async () => {
+    const kv = makeKv();
+    const readKeys = [];
+    const originalGet = kv.get;
+    kv.get = async (key) => { readKeys.push(key); return originalGet(key); };
+    for (const category of Object.keys(indexData.index)) {
+        const expected = Object.values(indexData.index[category]).reduce((sum, ids) => sum + ids.length, 0);
+        kv.store.set(`sentences_${category}_${indexData.hashes[category]}_count`, JSON.stringify({ count: expected }));
+    }
+    globalThis.hitokoto_kv = kv;
+    try {
+        const data = await (await req("/status?format=json&probe=read")).json();
+        assert.equal(data.ok, true);
+        assert.equal(data.kv.categoriesCached, 12);
+        assert.equal(data.kv.sentencesCached, sentenceCount);
+        const bodyReads = readKeys.filter(key => key.startsWith("sentences_") && !key.endsWith("_count"));
+        assert.deepEqual(bodyReads, []);
+    } finally {
+        delete globalThis.hitokoto_kv;
+    }
+});
+
+test("count keys: mismatched count falls back to reading the body", async () => {
+    const kv = makeKv();
+    populateKv(kv);
+    // 计数键写错（与索引期望对不上）时应回退读正文，数字仍实测正确。
+    kv.store.set(`sentences_a_${indexData.hashes.a}_count`, JSON.stringify({ count: 1 }));
+    globalThis.hitokoto_kv = kv;
+    try {
+        const data = await (await req("/status?format=json&probe=read")).json();
+        assert.equal(data.ok, true);
+        assert.equal(data.kv.categoriesCached, 12);
+        assert.equal(data.kv.sentencesCached, sentenceCount);
+    } finally {
         delete globalThis.hitokoto_kv;
     }
 });

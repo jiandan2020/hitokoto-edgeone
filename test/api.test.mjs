@@ -264,13 +264,13 @@ test("KV hit serves without fetching static files", async () => {
 test("KV backfill runs in background via waitUntil: response does not wait for KV put", async () => {
     // KV 的 put 故意卡住不返回，证明响应不等它。
     const store = new Map();
-    let resolvePut;
+    const putResolvers = [];
     const kv = {
         store,
         async get(key) { return store.has(key) ? store.get(key) : null; },
         put(key, value) {
             store.set(key, value);
-            return new Promise((resolve) => { resolvePut = resolve; });
+            return new Promise((resolve) => { putResolvers.push(resolve); });
         },
         async delete(key) { store.delete(key); },
     };
@@ -287,10 +287,18 @@ test("KV backfill runs in background via waitUntil: response does not wait for K
         const data = await res.json();
         assert.equal(data.type, "b");
         assert.equal(background.length, 1);
-        assert.ok(typeof resolvePut === "function");
-        resolvePut();
+        assert.ok(putResolvers.length >= 1);
+        // 正文 put 放行后还会写计数键，逐个放行直到回填完成。
+        let backfilled = false;
+        background[0].then(() => { backfilled = true; });
+        while (!backfilled) {
+            putResolvers.splice(0).forEach((resolve) => resolve());
+            await new Promise((resolve) => setImmediate(resolve));
+        }
         await background[0];
         assert.ok(store.has(`sentences_b_${indexData.hashes.b}`));
+        const count = JSON.parse(store.get(`sentences_b_${indexData.hashes.b}_count`));
+        assert.equal(count.count, JSON.parse(store.get(`sentences_b_${indexData.hashes.b}`)).length);
         const cached = JSON.parse(store.get(`sentences_b_${indexData.hashes.b}`));
         assert.ok(Array.isArray(cached) && cached.length > 0);
     } finally {

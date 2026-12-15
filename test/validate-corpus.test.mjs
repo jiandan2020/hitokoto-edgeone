@@ -76,6 +76,33 @@ test("validateCategoryRecords：空数组抛错", () => {
     );
 });
 
+test("validateCategoryRecords：from 缺失或为 null 抛错（与运行时一致）", () => {
+    const missing = record(1, "测试句子");
+    delete missing.from;
+    assert.throws(
+        () => validateCategoryRecords("a", [missing], new Set()),
+        /from 缺失或非字符串/,
+    );
+    const nulled = record(2, "测试句子");
+    nulled.from = null;
+    assert.throws(
+        () => validateCategoryRecords("a", [nulled], new Set()),
+        /from 缺失或非字符串/,
+    );
+});
+
+test("validateCategoryRecords：from_who 非字符串非 null 抛错，缺失放行（同步转 null）", () => {
+    const bad = record(1, "测试句子");
+    bad.from_who = 123;
+    assert.throws(
+        () => validateCategoryRecords("a", [bad], new Set()),
+        /from_who 非字符串非 null/,
+    );
+    const missing = record(2, "测试句子");
+    delete missing.from_who;
+    assert.equal(validateCategoryRecords("a", [missing], new Set()), 1);
+});
+
 test("validateCategoryRecords：真实语料库 12 分类全部通过", () => {
     const seen = new Set();
     let total = 0;
