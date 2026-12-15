@@ -31,6 +31,7 @@ describe("AppFooter", () => {
     });
 
     it("备案链接带备案图标", async () => {
+        globalThis.fetch = vi.fn().mockResolvedValue({ headers: new Headers(), body: null });
         const wrapper = mount(AppFooter, { global: { plugins: [makeRouter()] } });
         await flushPromises();
         const icpLink = wrapper.find(".icp-link");
@@ -41,11 +42,17 @@ describe("AppFooter", () => {
         expect(icon.attributes("src")).toBe("/icp-beian.png");
     });
 
-    it("显示构建时注入的 API 版本与句子库版本，且不发请求", async () => {
-        globalThis.fetch = vi.fn();
+    it("海外节点（cf-ray 响应头）不显示备案号", async () => {
+        globalThis.fetch = vi.fn().mockResolvedValue({ headers: new Headers({ "cf-ray": "abc-LAX" }), body: null });
         const wrapper = mount(AppFooter, { global: { plugins: [makeRouter()] } });
         await flushPromises();
-        expect(globalThis.fetch).not.toHaveBeenCalled();
+        expect(wrapper.find(".icp-link").exists()).toBe(false);
+    });
+
+    it("显示构建时注入的 API 版本与句子库版本", async () => {
+        globalThis.fetch = vi.fn().mockResolvedValue({ headers: new Headers(), body: null });
+        const wrapper = mount(AppFooter, { global: { plugins: [makeRouter()] } });
+        await flushPromises();
         const info = wrapper.find(".version-info");
         expect(info.exists()).toBe(true);
         const text = info.text();
