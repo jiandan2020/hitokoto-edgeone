@@ -62,7 +62,8 @@ describe("useStats", () => {
         mockFetchByUrl({
             "/stats-data": {
                 requests: 2664,
-                apiRequests: 2000,
+                edgeoneRequests: 2000,
+                cloudflareRequests: 664,
                 errorRate: 0.001,
                 bytes: 10485760,
                 start: "2026-11-16T16:00:00.000Z",
@@ -77,8 +78,8 @@ describe("useStats", () => {
         expect(stats.errorRate.value).toBe(0.001);
         expect(stats.errorCount.value).toBe(3);
         expect(stats.trafficMiB.value).toBe("10.00");
-        expect(stats.apiRequests.value).toBe(2000);
-        expect(stats.apiShare.value).toBe("75.1");
+        expect(stats.edgeoneRequests.value).toBe(2000);
+        expect(stats.cloudflareRequests.value).toBe(664);
         expect(stats.hourlyPoints.value).toHaveLength(24);
         expect(stats.hourlyAvg.value).toBe(112);
         expect(stats.hourlySummary.value).toContain("平均每小时");

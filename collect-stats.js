@@ -5,6 +5,11 @@ import { pathToFileURL } from "node:url";
 
 const zone = "zone-3ry57u0agvak";
 const domain = "hitokoto.xzccs.top";
+// 接口请求口径（2026-12-15 起）：国内 EdgeOne 四接口路径 + 境外 Cloudflare
+// Functions 调用；历史日数据保持旧口径不重算。
+const edgeoneDomains = [domain, "cn.hitokoto.xzccs.top"];
+const apiPaths = ["/api", "/status", "/stats-data", "/stats-daily"];
+const cloudflareScript = "hitokoto-mirror";
 const startDate = "2026-11-15";
 const dayMs = 86400000;
 const path = "daily-stats.json";
@@ -17,7 +22,7 @@ export async function fetchDay(day, secretId, secretKey, fetcher = fetch) {
     const start = instant(day);
     const end = start + dayMs;
     // 查询到次日零点，随后严格按 [start, end) 筛选小时桶。
-    const body = JSON.stringify({ ZoneIds: [zone], StartTime: new Date(start).toISOString().replace(".000Z", "Z"), EndTime: new Date(end).toISOString().replace(".000Z", "Z"), Interval: "hour", MetricNames: ["l7Flow_request"], Filters: [{ Key: "domain", Operator: "equals", Value: [domain] }] });
+    const body = JSON.stringify({ ZoneIds: [zone], StartTime: new Date(start).toISOString().replace(".000Z", "Z"), EndTime: new Date(end).toISOString().replace(".000Z", "Z"), Interval: "hour", MetricNames: ["l7Flow_request"], Filters: [{ Key: "domain", Operator: "equals", Value: edgeoneDomains }, { Key: "url", Operator: "equals", Value: apiPaths }] });
     const now = Math.floor(Date.now() / 1000);
     const date = new Date(now * 1000).toISOString().slice(0, 10);
     const host = "teo.tencentcloudapi.com";
@@ -47,7 +52,39 @@ export async function fetchDay(day, secretId, secretKey, fetcher = fetch) {
     return [...buckets.values()].reduce((sum, n) => sum + n, 0);
 }
 
-export async function collect({ secretId, secretKey, now = Date.now(), fetcher = fetch, statsPath = path } = {}) {
+// 境外侧当日接口请求：Pages Functions 调用数据集按小时分组求和。
+export async function fetchCloudflareDay(day, accountId, apiToken, fetcher = fetch) {
+    const start = instant(day);
+    const end = start + dayMs;
+    const queryText = `query($accountTag: string!, $start: Time!, $end: Time!, $scriptName: string!) {
+        viewer { accounts(filter: { accountTag: $accountTag }) {
+            pagesFunctionsInvocationsAdaptiveGroups(
+                filter: { datetime_geq: $start, datetime_lt: $end, scriptName: $scriptName }
+                limit: 10000
+                orderBy: [datetimeHour_ASC]
+            ) { sum { requests } }
+        } }
+    }`;
+    const response = await fetcher("https://api.cloudflare.com/client/v4/graphql", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiToken}` },
+        body: JSON.stringify({ query: queryText, variables: { accountTag: accountId, start: new Date(start).toISOString(), end: new Date(end).toISOString(), scriptName: cloudflareScript } }),
+        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(30000) : undefined,
+    });
+    if (!response.ok) {throw new Error(`Cloudflare 返回 HTTP ${response.status}`);}
+    const result = await response.json();
+    const rows = result?.data?.viewer?.accounts?.[0]?.pagesFunctionsInvocationsAdaptiveGroups;
+    if (!Array.isArray(rows) || (Array.isArray(result.errors) && result.errors.length)) {throw new Error("Cloudflare 统计返回错误");}
+    let total = 0;
+    for (const row of rows) {
+        const requests = row?.sum?.requests;
+        if (!Number.isSafeInteger(requests) || requests < 0) {throw new Error("Cloudflare 统计数据格式错误");}
+        total += requests;
+    }
+    return total;
+}
+
+export async function collect({ secretId, secretKey, cfAccountId, cfApiToken, now = Date.now(), fetcher = fetch, statsPath = path } = {}) {
     if (!secretId || !secretKey) {throw new Error("缺少腾讯云凭证");}
     const existing = JSON.parse(await readFile(statsPath, "utf8"));
     if (existing.startDate !== startDate || existing.domain !== domain || !existing.days || Array.isArray(existing.days) || typeof existing.days !== "object") {throw new Error("统计文件格式不兼容");}
@@ -65,7 +102,11 @@ export async function collect({ secretId, secretKey, now = Date.now(), fetcher =
         // 之后每天采集成功时工作流不再因此持续报失败。
         if (day < minimum) { historicalGaps++; continue; }
         try {
-            existing.days[day] = await fetchDay(day, secretId, secretKey, fetcher);
+            // 配置了 Cloudflare 凭证时境外侧必须查到，查不到整天失败待补采，
+            // 不写少算的数字；未配置则只记国内侧并在日志里说明。
+            const edgeone = await fetchDay(day, secretId, secretKey, fetcher);
+            const cloudflare = cfAccountId && cfApiToken ? await fetchCloudflareDay(day, cfAccountId, cfApiToken, fetcher) : 0;
+            existing.days[day] = edgeone + cloudflare;
             console.log(`${day}: ${existing.days[day]} 次`);
         } catch (error) {
             failures++;
@@ -80,7 +121,7 @@ export async function collect({ secretId, secretKey, now = Date.now(), fetcher =
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     try {
-        const failures = await collect({ secretId: process.env.TENCENT_SECRET_ID, secretKey: process.env.TENCENT_SECRET_KEY });
+        const failures = await collect({ secretId: process.env.TENCENT_SECRET_ID, secretKey: process.env.TENCENT_SECRET_KEY, cfAccountId: process.env.CF_ACCOUNT_ID, cfApiToken: process.env.CF_API_TOKEN });
         if (failures) {process.exitCode = 1;}
     } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

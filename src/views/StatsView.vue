@@ -23,12 +23,12 @@
 
             <div class="cards">
                 <div class="card">
-                    <div class="label">昨日请求</div>
+                    <div class="label">昨日接口请求</div>
                     <div class="value" :class="{ loading: !dailyLoaded }">{{ yesterdayText }}</div>
                     <div class="sub">{{ yesterdayDate }}</div>
                 </div>
                 <div class="card">
-                    <div class="label">24 小时请求</div>
+                    <div class="label">24 小时接口请求</div>
                     <div class="value" :class="{ loading: !liveLoaded }">{{ requests24hText }}</div>
                     <div class="sub">最近 24 个完整小时</div>
                 </div>
@@ -65,12 +65,12 @@
             </section>
 
             <section class="card">
-                <h2>每小时访问量</h2>
-                <p class="note">域名请求数 · 最近 24 个完整小时 · 北京时间；缺失数据处折线断开，金色点为峰值小时。</p>
+                <h2>每小时接口请求量</h2>
+                <p class="note">接口请求数（国内 EdgeOne + 境外 Cloudflare）· 最近 24 个完整小时 · 北京时间；缺失数据处折线断开，金色点为峰值小时。</p>
                 <div class="mini-row">
-                    <div class="mini"><div class="label">EdgeOne 响应流量</div><div class="num">{{ trafficText }}</div></div>
-                    <div class="mini"><div class="label">/api 请求数</div><div class="num">{{ apiRequestsText }}</div></div>
-                    <div class="mini"><div class="label">/api 请求占比</div><div class="num">{{ apiShareText }}</div></div>
+                    <div class="mini"><div class="label">响应流量</div><div class="num">{{ trafficText }}</div></div>
+                    <div class="mini"><div class="label">国内侧请求</div><div class="num">{{ edgeoneRequestsText }}</div></div>
+                    <div class="mini"><div class="label">境外侧请求</div><div class="num">{{ cloudflareRequestsText }}</div></div>
                     <div class="mini"><div class="label">小时均值</div><div class="num">{{ hourlyAvgText }}</div></div>
                 </div>
                 <p class="note" role="status">{{ hourlyStatusText }}</p>
@@ -78,7 +78,7 @@
                     v-if="hourlyPoints"
                     :points="hourlyPoints"
                     gradient-id="hourly-gradient"
-                    aria-label="每小时域名请求数折线图，鼠标移动或触摸查看详情"
+                    aria-label="每小时接口请求数折线图，鼠标移动或触摸查看详情"
                     :x-label-indices="[0, 6, 12, 18, 23]"
                     :x-label-for="hourlyXLabel"
                     :tooltip-for="hourlyTooltip"
@@ -91,7 +91,7 @@
                 <div class="label">自 2026-11-15 起累计请求数</div>
                 <div class="value" :class="{ loading: !dailyLoaded }">{{ cumulativeText }}</div>
                 <p class="note" role="status">{{ dailyStatusText || "正在加载每日汇总…" }}</p>
-                <h2>每日请求趋势</h2>
+                <h2>每日接口请求趋势</h2>
                 <p class="note">最近 30 个北京时间自然日；缺失数据处折线断开，不代表零，金色点为最高单日。</p>
                 <div class="mini-row">
                     <div class="mini"><div class="label">近 7 日合计</div><div class="num">{{ weekTotalText }}</div></div>
@@ -103,7 +103,7 @@
                     v-if="dailyPoints"
                     :points="dailyPoints"
                     gradient-id="daily-gradient"
-                    aria-label="每日请求数折线图，鼠标移动或触摸查看详情"
+                    aria-label="每日接口请求数折线图，鼠标移动或触摸查看详情"
                     :x-label-indices="[0, 6, 12, 18, 24, 29]"
                     :x-label-for="dailyXLabel"
                     :tooltip-for="dailyTooltip"
@@ -138,8 +138,8 @@ const {
     errorRate,
     errorCount,
     trafficMiB,
-    apiRequests,
-    apiShare,
+    edgeoneRequests,
+    cloudflareRequests,
     statsRange,
     hourlyPoints,
     hourlyAvg,
@@ -225,8 +225,8 @@ const errorCountText = computed(() => {
 });
 const latencyText = computed(() => (latencyMs.value === null ? "暂无数据" : `${latencyMs.value} ms`));
 const trafficText = computed(() => (trafficMiB.value === null ? "暂无数据" : `${trafficMiB.value} MiB`));
-const apiRequestsText = computed(() => (apiRequests.value === null ? "暂无数据" : `${apiRequests.value.toLocaleString("zh-CN")} 次`));
-const apiShareText = computed(() => (apiShare.value === null ? "暂无数据" : `${apiShare.value}%`));
+const edgeoneRequestsText = computed(() => (edgeoneRequests.value === null ? "暂无数据" : `${edgeoneRequests.value.toLocaleString("zh-CN")} 次`));
+const cloudflareRequestsText = computed(() => (cloudflareRequests.value === null ? "暂无数据" : `${cloudflareRequests.value.toLocaleString("zh-CN")} 次`));
 const hourlyAvgText = computed(() => (hourlyAvg.value === null ? "暂无数据" : `${hourlyAvg.value.toLocaleString("zh-CN")} 次`));
 const hourlyStatusText = computed(() => {
     if (!hourlyPoints.value) {
@@ -238,7 +238,7 @@ const hourlyStatusText = computed(() => {
     if (hourlyMissing.value) {
         return `有 ${hourlyMissing.value} 个小时缺少数据，未按零计算。`;
     }
-    return "每个点代表该小时内的域名请求数。";
+    return "每个点代表该小时内的接口请求数。";
 });
 const cumulativeText = computed(() => {
     if (dailyError.value) {

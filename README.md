@@ -120,8 +120,8 @@ curl "https://hitokoto.xzccs.top/api?encode=text"
 
 | 配置位置 | 变量 | 用途 |
 | --- | --- | --- |
-| EdgeOne Makers 环境变量 | `TENCENT_SECRET_ID`、`TENCENT_SECRET_KEY` | 查询最近 24 个完整小时的统计 |
-| GitHub Actions Repository secrets | `TENCENT_SECRET_ID`、`TENCENT_SECRET_KEY` | 采集每日请求数 |
+| EdgeOne Makers 与 Cloudflare Pages 环境变量 | `TENCENT_SECRET_ID`、`TENCENT_SECRET_KEY`、`CF_ACCOUNT_ID`、`CF_API_TOKEN`（只读 Analytics） | 查询最近 24 个完整小时的接口请求统计（国内 + 境外合并） |
+| GitHub Actions Repository secrets | `TENCENT_SECRET_ID`、`TENCENT_SECRET_KEY`、`CF_ACCOUNT_ID`、`CF_API_TOKEN` | 采集每日接口请求数（国内 + 境外合并） |
 
 两处凭证分别配置。Makers 环境变量变更后重新部署。凭证需具备目标站点的 `teo:DescribeTimingL7AnalysisData` 查询权限。
 

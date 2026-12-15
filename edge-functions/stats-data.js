@@ -2,6 +2,11 @@
 const host = "teo.tencentcloudapi.com";
 const zone = "zone-3ry57u0agvak";
 const domain = "hitokoto.xzccs.top";
+// 接口请求口径（2026-12-15 起）：只数四个接口路径，国内 EdgeOne 与境外
+// Cloudflare Functions 调用同口径相加；cn 专线域名一并纳入国内侧。
+const edgeoneDomains = [domain, "cn.hitokoto.xzccs.top"];
+const apiPaths = ["/api", "/status", "/stats-data", "/stats-daily"];
+const cloudflareScript = "hitokoto-mirror";
 const FETCH_TIMEOUT_MS = 10000;
 
 // EdgeOne 运行时可能没有 AbortSignal.timeout（较新的静态方法），
@@ -139,9 +144,11 @@ async function hmac(key, value) {
 async function query(secretId, secretKey, start, end, kind) {
     const timestamp = Math.floor(Date.now() / 1000);
     const date = new Date(timestamp * 1000).toISOString().slice(0, 10);
-    const filters = [{ Key: "domain", Operator: "equals", Value: [domain] }];
+    const filters = [
+        { Key: "domain", Operator: "equals", Value: edgeoneDomains },
+        { Key: "url", Operator: "equals", Value: apiPaths },
+    ];
     if (kind === "errors") {filters.push({ Key: "statusCode", Operator: "equals", Value: ["5xx"] });}
-    if (kind === "api") {filters.push({ Key: "url", Operator: "equals", Value: ["/api"] });}
     const body = JSON.stringify({ ZoneIds: [zone], StartTime: start, EndTime: end, Interval: "hour", MetricNames: kind === "total" ? ["l7Flow_request", "l7Flow_outFlux"] : ["l7Flow_request"], Filters: filters });
     const contentType = "application/json; charset=utf-8";
     const headers = `content-type:${contentType}\nhost:${host}\n`;
@@ -179,6 +186,54 @@ async function query(secretId, secretKey, start, end, kind) {
     }
     return { metrics, requestDetail };
 }
+// Cloudflare 侧接口请求：Pages Functions 调用数据集（全部 Functions 调用，
+// 与 EdgeOne 侧四接口路径同口径）。未配置 CF_ACCOUNT_ID/CF_API_TOKEN 时返回
+// null，统计退回仅国内侧；查询失败由调用方容错。
+async function queryCloudflare(env, start, end) {
+    if (!env?.CF_ACCOUNT_ID || !env?.CF_API_TOKEN) {return null;}
+    const queryText = `query($accountTag: string!, $start: Time!, $end: Time!, $scriptName: string!) {
+        viewer { accounts(filter: { accountTag: $accountTag }) {
+            pagesFunctionsInvocationsAdaptiveGroups(
+                filter: { datetime_geq: $start, datetime_lt: $end, scriptName: $scriptName }
+                limit: 10000
+                orderBy: [datetimeHour_ASC]
+            ) {
+                dimensions { datetimeHour }
+                sum { requests errors responseBodySize }
+            }
+        } }
+    }`;
+    const response = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.CF_API_TOKEN}` },
+        body: JSON.stringify({ query: queryText, variables: { accountTag: env.CF_ACCOUNT_ID, start: start.toISOString(), end: end.toISOString(), scriptName: cloudflareScript } }),
+        signal: timeoutSignal(FETCH_TIMEOUT_MS),
+    });
+    if (!response.ok) {throw new Error("Cloudflare 统计请求失败");}
+    const result = await response.json();
+    const rows = result?.data?.viewer?.accounts?.[0]?.pagesFunctionsInvocationsAdaptiveGroups;
+    if (!Array.isArray(rows) || (Array.isArray(result.errors) && result.errors.length)) {throw new Error("Cloudflare 统计返回错误");}
+    let requests = 0;
+    let errors = 0;
+    let bytes = 0;
+    const hourly = new Map();
+    for (const row of rows) {
+        const time = Date.parse(row?.dimensions?.datetimeHour);
+        const sum = row?.sum;
+        if (!Number.isFinite(time) || time % 3600000 !== 0 || !sum
+            || !Number.isSafeInteger(sum.requests) || sum.requests < 0
+            || !Number.isSafeInteger(sum.errors) || sum.errors < 0
+            || !Number.isSafeInteger(sum.responseBodySize) || sum.responseBodySize < 0) {
+            throw new Error("Cloudflare 统计数据格式错误");
+        }
+        requests += sum.requests;
+        errors += sum.errors;
+        bytes += sum.responseBodySize;
+        hourly.set(time, (hourly.get(time) ?? 0) + sum.requests);
+    }
+    return { requests, errors, bytes, hourly };
+}
+
 async function load(env) {
     if (!env?.TENCENT_SECRET_ID || !env?.TENCENT_SECRET_KEY) {throw new Error("统计服务未配置");}
     // 保守取整到上一个完整小时，并预留 10 分钟的数据延迟。
@@ -186,25 +241,27 @@ async function load(env) {
     const start = new Date(end.getTime() - 24 * 3600000);
     const startTime = start.toISOString().replace(".000Z", "Z");
     const endTime = end.toISOString().replace(".000Z", "Z");
-    // 总请求是必需输入，失败即整体失败；5xx 与 /api 小计各自独立容错，
-    // 单项失败只让该指标为空（页面显示暂无数据），不拖垮整份统计。
-    const [total, errors, api] = await Promise.all([
+    // 国内侧总请求是必需输入，失败即整体失败；5xx 与境外侧各自独立容错，
+    // 单项失败只让该指标降级，不拖垮整份统计。
+    const [total, errors, cloudflare] = await Promise.all([
         query(env.TENCENT_SECRET_ID, env.TENCENT_SECRET_KEY, startTime, endTime, "total"),
         query(env.TENCENT_SECRET_ID, env.TENCENT_SECRET_KEY, startTime, endTime, "errors").catch((error) => {
             log("warn", "stats_errors_query_failed", { error });
             return null;
         }),
-        query(env.TENCENT_SECRET_ID, env.TENCENT_SECRET_KEY, startTime, endTime, "api").catch((error) => {
-            log("warn", "stats_api_query_failed", { error });
+        queryCloudflare(env, start, end).catch((error) => {
+            log("warn", "stats_cloudflare_query_failed", { error });
             return null;
         }),
     ]);
-    const requests = total.metrics.l7Flow_request;
-    const bytes = total.metrics.l7Flow_outFlux;
-    if (!Number.isFinite(requests) || !Number.isFinite(bytes)) {throw new Error("统计数据不完整");}
-    const errorCount = errors?.metrics.l7Flow_request ?? null;
+    const edgeoneRequests = total.metrics.l7Flow_request;
+    const edgeoneBytes = total.metrics.l7Flow_outFlux;
+    if (!Number.isFinite(edgeoneRequests) || !Number.isFinite(edgeoneBytes)) {throw new Error("统计数据不完整");}
+    const requests = edgeoneRequests + (cloudflare?.requests ?? 0);
+    const bytes = edgeoneBytes + (cloudflare?.bytes ?? 0);
+    const edgeoneErrors = errors?.metrics.l7Flow_request ?? null;
+    const errorCount = edgeoneErrors === null ? null : edgeoneErrors + (cloudflare?.errors ?? 0);
     if (errorCount !== null && errorCount > requests) {throw new Error("统计数据不一致");}
-    const apiRequests = api?.metrics.l7Flow_request ?? null;
     const buckets = new Map();
     if (Array.isArray(total.requestDetail)) {
         for (const item of total.requestDetail) {
@@ -216,11 +273,12 @@ async function load(env) {
     }
     const hourly = Array.from({ length: 24 }, (_, index) => {
         const time = start.getTime() + index * 3600000;
-        return { time: new Date(time).toISOString(), requests: buckets.get(time) ?? null };
+        const edgeoneHour = buckets.get(time) ?? null;
+        return { time: new Date(time).toISOString(), requests: edgeoneHour === null ? null : edgeoneHour + (cloudflare?.hourly.get(time) ?? 0) };
     });
-    return { domain, start: start.toISOString(), end: end.toISOString(), fetchedAt: new Date().toISOString(), requests, bytes, errorCount, errorRate: errorCount !== null && requests > 0 ? errorCount / requests : null, apiRequests: apiRequests !== null && apiRequests <= requests ? apiRequests : null, hourly };
+    return { domain, start: start.toISOString(), end: end.toISOString(), fetchedAt: new Date().toISOString(), requests, bytes, errorCount, errorRate: errorCount !== null && requests > 0 ? errorCount / requests : null, edgeoneRequests, cloudflareRequests: cloudflare?.requests ?? null, hourly };
 }
-export { query, load };
+export { query, queryCloudflare, load };
 export default async function onRequest(context) {
     const { request, env } = context;
     if (request.method !== "GET") {return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });}

@@ -2,6 +2,10 @@
 
 记录项目各版本的功能调整、问题修复与工程改进，按版本倒序排列。历史条目描述对应版本发布时的行为。当前使用与部署方式见 [README](README.md)。
 
+## 5.1.4
+
+- 访问统计改接口请求口径并双边合并：只数 /api、/status、/stats-data、/stats-daily 四个接口路径，国内 EdgeOne（主域名 + cn 专线）与境外 Cloudflare Pages Functions 调用同口径相加，总数、小时桶、5xx 与响应流量一并合并；统计页改称接口请求并分列国内/境外侧。每日采集同口径（历史日数据保持旧口径不重算）。Cloudflare 侧经 GraphQL Analytics 查询，需配置 `CF_ACCOUNT_ID` 与只读 `CF_API_TOKEN`（EdgeOne、Pages 环境变量与 GitHub Secrets）；未配置或查询失败时统计退回仅国内侧，`cloudflareRequests` 为 null。
+
 ## 5.1.3
 
 - Cloudflare 境外镜像：新增 `functions/` Pages Functions 薄入口复用同一份接口实现，部署到 Cloudflare Pages（独立 KV）；主域名经 DNSPod 地域线路分流，大陆走 EdgeOne、境外走 Cloudflare，同域名直出。另设 cn.hitokoto.xzccs.top（国内专线）与 global.hitokoto.xzccs.top（国外专线），三者均加入部署域名白名单。

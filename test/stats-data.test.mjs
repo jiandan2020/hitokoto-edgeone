@@ -62,8 +62,12 @@ function singleData(sum) {
 }
 
 // 按 body 里的 MetricNames / Filters 把三路查询分发到不同的 canned 响应。
-function routeFetch({ total, errors, api }) {
+function routeFetch({ total, errors, cloudflare }) {
     return async (url, init) => {
+        if (String(url).includes("api.cloudflare.com")) {
+            if (cloudflare === null || cloudflare === undefined) { return { ok: false, status: 500, json: async () => ({}) }; }
+            return { ok: true, json: async () => cloudflare };
+        }
         const body = JSON.parse(init.body);
         const names = body.MetricNames || [];
         const filters = body.Filters || [];
@@ -72,12 +76,12 @@ function routeFetch({ total, errors, api }) {
             if (errors === null) { return { ok: false, status: 500, json: async () => ({}) }; }
             return okResponse(errors);
         }
-        if (filters.some((f) => f.Key === "url")) {
-            if (api === null) { return { ok: false, status: 500, json: async () => ({}) }; }
-            return okResponse(api);
-        }
         throw new Error("unexpected query: " + init.body);
     };
+}
+
+function cloudflareData(rows) {
+    return { data: { viewer: { accounts: [{ pagesFunctionsInvocationsAdaptiveGroups: rows }] } } };
 }
 
 function buckets24(value = 100) {
@@ -85,9 +89,11 @@ function buckets24(value = 100) {
 }
 
 function expectedBody(kind) {
-    const filters = [{ Key: "domain", Operator: "equals", Value: [DOMAIN] }];
+    const filters = [
+        { Key: "domain", Operator: "equals", Value: [DOMAIN, "cn.hitokoto.xzccs.top"] },
+        { Key: "url", Operator: "equals", Value: ["/api", "/status", "/stats-data", "/stats-daily"] },
+    ];
     if (kind === "errors") { filters.push({ Key: "statusCode", Operator: "equals", Value: ["5xx"] }); }
-    if (kind === "api") { filters.push({ Key: "url", Operator: "equals", Value: ["/api"] }); }
     return JSON.stringify({
         ZoneIds: [ZONE], StartTime: START, EndTime: END, Interval: "hour",
         MetricNames: kind === "total" ? ["l7Flow_request", "l7Flow_outFlux"] : ["l7Flow_request"],
@@ -115,7 +121,7 @@ test("query() TC3 签名向量：固定时间戳下签名与独立复算一致",
     assert.equal(captured.init.headers["X-TC-Action"], "DescribeTimingL7AnalysisData");
 });
 
-test("query() 三种 kind 的 Filters 各不相同", async () => {
+test("query() total 与 errors 的 Filters 区别在 statusCode", async () => {
     const bodies = [];
     await withStubs(async (url, init) => {
         bodies.push(init.body);
@@ -123,11 +129,9 @@ test("query() 三种 kind 的 Filters 各不相同", async () => {
     }, async () => {
         await query(SECRET_ID, SECRET_KEY, START, END, "total");
         await query(SECRET_ID, SECRET_KEY, START, END, "errors");
-        await query(SECRET_ID, SECRET_KEY, START, END, "api");
     });
     assert.equal(bodies[0], expectedBody("total"));
     assert.equal(bodies[1], expectedBody("errors"));
-    assert.equal(bodies[2], expectedBody("api"));
 });
 
 test("query() 非 200 / 返回 Error / 重复指标都抛错", async () => {
@@ -160,13 +164,13 @@ test("load() 24 桶齐全时聚合正确", async () => {
     const result = await withStubs(routeFetch({
         total: totalData(buckets24(100)),
         errors: singleData(12),
-        api: singleData(11000),
     }), async () => load(ENV));
     assert.equal(result.requests, 12090);
     assert.equal(result.bytes, 50000000);
     assert.equal(result.errorCount, 12);
     assert.equal(result.errorRate, 12 / 12090);
-    assert.equal(result.apiRequests, 11000);
+    assert.equal(result.edgeoneRequests, 12090);
+    assert.equal(result.cloudflareRequests, null);
     assert.equal(result.hourly.length, 24);
     assert.equal(result.hourly[0].time, "2026-11-16T09:00:00.000Z");
     assert.equal(result.hourly[0].requests, 100);
@@ -178,7 +182,6 @@ test("load() 缺桶的那小时为 null，其余正常", async () => {
     const result = await withStubs(routeFetch({
         total: totalData(detail),
         errors: singleData(0),
-        api: singleData(1),
     }), async () => load(ENV));
     assert.equal(result.hourly[5].requests, null);
     assert.equal(result.hourly[4].requests, 100);
@@ -191,7 +194,6 @@ test("load() 重复桶的那小时为 null", async () => {
     const result = await withStubs(routeFetch({
         total: totalData(detail),
         errors: singleData(0),
-        api: singleData(1),
     }), async () => load(ENV));
     assert.equal(result.hourly[3].requests, null);
     assert.equal(result.hourly[2].requests, 100);
@@ -204,18 +206,36 @@ test("load() 越界与非整点桶被忽略", async () => {
     const result = await withStubs(routeFetch({
         total: totalData(detail),
         errors: singleData(0),
-        api: singleData(1),
     }), async () => load(ENV));
     assert.ok(result.hourly.every((h) => h.requests === 100));
 });
 
-test("load() /api 查询失败时 apiRequests 为 null，其余照常", async () => {
+test("load() 配置 Cloudflare 时双边合并：总数、流量、错误与小时桶相加", async () => {
+    const rows = Array.from({ length: 24 }, (_, i) => ({
+        dimensions: { datetimeHour: new Date(START_MS + i * 3600000).toISOString() },
+        sum: { requests: 10, errors: i === 0 ? 2 : 0, responseBodySize: 1000 },
+    }));
+    const result = await withStubs(routeFetch({
+        total: totalData(buckets24(100)),
+        errors: singleData(12),
+        cloudflare: cloudflareData(rows),
+    }), async () => load({ ...ENV, CF_ACCOUNT_ID: "acct", CF_API_TOKEN: "token" }));
+    assert.equal(result.requests, 12090 + 240);
+    assert.equal(result.bytes, 50000000 + 24000);
+    assert.equal(result.errorCount, 14);
+    assert.equal(result.edgeoneRequests, 12090);
+    assert.equal(result.cloudflareRequests, 240);
+    assert.equal(result.hourly[0].requests, 110);
+    assert.equal(result.hourly[23].requests, 110);
+});
+
+test("load() Cloudflare 查询失败时退回仅国内侧，cloudflareRequests 为 null", async () => {
     const result = await withStubs(routeFetch({
         total: totalData(buckets24(100)),
         errors: singleData(0),
-        api: null,
-    }), async () => load(ENV));
-    assert.equal(result.apiRequests, null);
+        cloudflare: null,
+    }), async () => load({ ...ENV, CF_ACCOUNT_ID: "acct", CF_API_TOKEN: "token" }));
+    assert.equal(result.cloudflareRequests, null);
     assert.equal(result.requests, 12090);
 });
 
@@ -223,25 +243,22 @@ test("load() 5xx 查询失败时 errorCount 与 errorRate 为 null，其余照�
     const result = await withStubs(routeFetch({
         total: totalData(buckets24(100)),
         errors: null,
-        api: singleData(11000),
     }), async () => load(ENV));
     assert.equal(result.errorCount, null);
     assert.equal(result.errorRate, null);
     assert.equal(result.requests, 12090);
     assert.equal(result.bytes, 50000000);
-    assert.equal(result.apiRequests, 11000);
     assert.equal(result.hourly.length, 24);
 });
 
-test("load() 5xx 与 /api 查询同时失败时两项均为 null，其余照常", async () => {
+test("load() 5xx 查询失败且未配置 Cloudflare 时降级照常", async () => {
     const result = await withStubs(routeFetch({
         total: totalData(buckets24(100)),
         errors: null,
-        api: null,
     }), async () => load(ENV));
     assert.equal(result.errorCount, null);
     assert.equal(result.errorRate, null);
-    assert.equal(result.apiRequests, null);
+    assert.equal(result.cloudflareRequests, null);
     assert.equal(result.requests, 12090);
     assert.equal(result.bytes, 50000000);
 });
@@ -255,7 +272,6 @@ test("load() 总请求查询失败时整体抛错", async () => {
         return routeFetch({
             total: totalData(buckets24(100)),
             errors: singleData(0),
-            api: singleData(1),
         })(url, init);
     };
     await withStubs(failingFetch, async () => {
@@ -267,7 +283,6 @@ test("load() 错误数超过请求数时抛错", async () => {
     await withStubs(routeFetch({
         total: totalData(buckets24(100)),
         errors: singleData(99999),
-        api: singleData(1),
     }), async () => {
         await assert.rejects(() => load(ENV), /统计数据不一致/);
     });
@@ -295,7 +310,7 @@ async function importStatsHandler(tag) {
     return (await import(`../edge-functions/stats-data.js?${tag}`)).default;
 }
 
-const STALE_STATS = { domain: "hitokoto.xzccs.top", requests: 123, bytes: 456, errorCount: 0, errorRate: 0, apiRequests: 100, hourly: [] };
+const STALE_STATS = { domain: "hitokoto.xzccs.top", requests: 123, bytes: 456, errorCount: 0, errorRate: 0, edgeoneRequests: 123, cloudflareRequests: null, hourly: [] };
 
 function statsReq(handler, env) {
     return handler({ request: new Request("https://hitokoto.xzccs.top/stats-data"), env });
@@ -352,7 +367,6 @@ test("stats-data: in-memory cache expired-recent: serves stale on upstream failu
     globalThis.fetch = routeFetch({
         total: totalData(buckets24(100)),
         errors: singleData(0),
-        api: singleData(1),
     });
     try {
         const handler = await importStatsHandler("stats-stale-mem");
@@ -384,7 +398,6 @@ function routeTotal(total) {
     return routeFetch({
         total: totalData(buckets24(100), total),
         errors: singleData(0),
-        api: singleData(1),
     });
 }
 

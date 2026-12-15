@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { collect, fetchDay } from "../collect-stats.js";
+import { collect, fetchCloudflareDay, fetchDay } from "../collect-stats.js";
 
 const DAY = "2026-11-16";
 const START_MS = Date.parse(`${DAY}T00:00:00+08:00`);
@@ -154,4 +154,26 @@ test("collect() 本轮查询失败计入失败，重跑成功后补采", async (
     } finally {
         await rm(dir, { recursive: true, force: true });
     }
+});
+
+test("fetchCloudflareDay() 按小时行求和，且带脚本名与当日窗口", async () => {
+    let captured;
+    const fetcher = async (url, init) => {
+        captured = { url, init };
+        return {
+            ok: true,
+            status: 200,
+            json: async () => ({ data: { viewer: { accounts: [{ pagesFunctionsInvocationsAdaptiveGroups: [
+                { sum: { requests: 30 } },
+                { sum: { requests: 12 } },
+            ] }] } } }),
+        };
+    };
+    const total = await fetchCloudflareDay(DAY, "acct", "token", fetcher);
+    assert.equal(total, 42);
+    assert.equal(captured.url, "https://api.cloudflare.com/client/v4/graphql");
+    const body = JSON.parse(captured.init.body);
+    assert.equal(body.variables.scriptName, "hitokoto-mirror");
+    assert.equal(body.variables.start, "2026-11-15T16:00:00.000Z");
+    assert.equal(body.variables.end, "2026-11-16T16:00:00.000Z");
 });

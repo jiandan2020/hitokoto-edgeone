@@ -130,17 +130,17 @@ export function useStats() {
         }
         return (statsData.value.bytes / 1048576).toFixed(2);
     });
-    const apiRequests = computed(() => {
+    const edgeoneRequests = computed(() => {
         if (!statsData.value) {
             return null;
         }
-        return Number.isSafeInteger(statsData.value.apiRequests) && statsData.value.apiRequests >= 0 ? statsData.value.apiRequests : null;
+        return Number.isSafeInteger(statsData.value.edgeoneRequests) && statsData.value.edgeoneRequests >= 0 ? statsData.value.edgeoneRequests : null;
     });
-    const apiShare = computed(() => {
-        if (apiRequests.value === null || !statsData.value || !statsData.value.requests) {
+    const cloudflareRequests = computed(() => {
+        if (!statsData.value) {
             return null;
         }
-        return ((apiRequests.value / statsData.value.requests) * 100).toFixed(1);
+        return Number.isSafeInteger(statsData.value.cloudflareRequests) && statsData.value.cloudflareRequests >= 0 ? statsData.value.cloudflareRequests : null;
     });
     const statsRange = computed(() => {
         if (!statsData.value) {
@@ -384,8 +384,8 @@ export function useStats() {
         errorRate,
         errorCount,
         trafficMiB,
-        apiRequests,
-        apiShare,
+        edgeoneRequests,
+        cloudflareRequests,
         statsRange,
         hourlyPoints,
         hourlyAvg,
