@@ -20,7 +20,7 @@ cpSync(new URL("../sentences/", import.meta.url), new URL("sentences", dist), { 
 copyFile("package.json");
 copyFile("version.json");
 copyFile("LICENSE");
-for (const name of ["favicon.svg", "robots.txt", "edgeone-logo.png", "icp-beian.png", "_headers"]) {
+for (const name of ["favicon.svg", "robots.txt", "icp-beian.png", "_headers"]) {
     copyFile(name);
 }
 console.log("静态文件已复制进 dist/。");
