@@ -1912,5 +1912,8 @@
   {"id":13643,"hitokoto":"请别遗忘，我用泪与火尽力歌唱；请别遥望，林野与花海覆上风霜。","type":"g","from":"碎镜","from_who":"被遗忘者的哀伤/北山薇","length":30},
   {"id":13644,"hitokoto":"日复一日地测试各种新型传送门，在城市之间来回穿梭。","type":"g","from":"研发基地（CSP-S 2026）","from_who":null,"length":25},
   {"id":13645,"hitokoto":"秋季，一群海鸟会沿着这条直线在南北方向上迁徙。","type":"g","from":"迁徙（CSP-S 2026）","from_who":"jzc","length":23},
-  {"id":13723,"hitokoto":"Lewis, remember who you are.","type":"g","from":"F1","from_who":"刘易斯汉密尔顿的一位粉丝","length":28}
+  {"id":13723,"hitokoto":"Lewis, remember who you are.","type":"g","from":"F1","from_who":"刘易斯汉密尔顿的一位粉丝","length":28},
+  {"id":13726,"hitokoto":"有勇者的赛场之上从不缺奇迹。","type":"g","from":"征程","from_who":"O2O男团","length":14},
+  {"id":13727,"hitokoto":"解不开的明天，困在今天的原点。","type":"g","from":"有一天我会放弃音乐","from_who":"grassP","length":15},
+  {"id":13729,"hitokoto":"也想要名垂青史，偏人们却只传颂有关天才的故事。","type":"g","from":"譬如我","from_who":"姜洄","length":23}
 ]
